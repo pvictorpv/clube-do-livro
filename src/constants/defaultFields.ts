@@ -148,9 +148,9 @@ export function downloadCycleIcs(cycle: ReadingCycle, clubName: string): void {
   const ics = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Ex Libris//Clube do Livro//PT',
+    'PRODID:-//Livro Sem Filtro//Clube do Livro//PT',
     'BEGIN:VEVENT',
-    `UID:${cycle.id}@exlibris`,
+    `UID:${cycle.id}@livrosemfiltro`,
     `DTSTART;VALUE=DATE:${startCompact}`,
     `DTEND;VALUE=DATE:${endCompact}`,
     `SUMMARY:${safe(`Debate ${clubName}: ${cycle.bookTitle}`)}`,

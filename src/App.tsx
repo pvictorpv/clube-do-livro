@@ -88,7 +88,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
-      localStorage.setItem('exlibris-theme', theme);
+      localStorage.setItem('livro-sem-filtro-theme', theme);
     } catch {
       // ignore storage failure
     }

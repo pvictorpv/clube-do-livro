@@ -1,4 +1,4 @@
-# Ex Libris — Clube do Livro
+# Livro Sem Filtro — Clube do Livro
 
 Aplicação web minimalista (com modos **claro** e **escuro**) para organizar um ou mais clubes do livro em família, entre amigos ou no trabalho.
 

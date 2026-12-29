@@ -38,13 +38,13 @@ export const Header: React.FC<HeaderProps> = ({
             className="brand-mark"
             id="brand-home-btn"
             onClick={onGoHome}
-            aria-label="Ir para o início do Ex Libris"
+            aria-label="Ir para o início do Livro Sem Filtro"
           >
-            <span className="ex-libris-emblem" aria-hidden="true">
+            <span className="brand-emblem" aria-hidden="true">
               <BookOpen size={16} strokeWidth={1.8} />
             </span>
             <span>
-              <span className="brand-title">Ex Libris</span>
+              <span className="brand-title">Livro Sem Filtro</span>
               <span className="brand-sub">Clube do Livro</span>
             </span>
           </button>

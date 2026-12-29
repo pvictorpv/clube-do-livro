@@ -181,7 +181,7 @@ function buildEmailHtml({
     </a>
     <hr style="border:none;border-top:1px solid #E3DDD1;margin:28px 0 14px;"/>
     <p style="font-family:Arial,sans-serif;font-size:12px;color:#7A7267;margin:0;">
-      Você recebeu este aviso porque faz parte de ${escapeHtml(clubName)} no Ex Libris.
+      Você recebeu este aviso porque faz parte de ${escapeHtml(clubName)} no Livro Sem Filtro.
     </p>
   </div>
 </body>
@@ -211,7 +211,7 @@ async function deliverEmail({ to, toName, subject, text, html }) {
         pass: process.env.SMTP_PASS,
       },
     });
-    const from = process.env.EMAIL_FROM || `Ex Libris <${process.env.SMTP_USER}>`;
+    const from = process.env.EMAIL_FROM || `Livro Sem Filtro <${process.env.SMTP_USER}>`;
     await transporter.sendMail({ from, to, subject, text, html });
     return { mode: 'smtp', status: 'sent' };
   }
@@ -225,7 +225,7 @@ async function deliverEmail({ to, toName, subject, text, html }) {
       },
       body: JSON.stringify({
         sender: {
-          name: process.env.EMAIL_FROM_NAME || 'Ex Libris Clube do Livro',
+          name: process.env.EMAIL_FROM_NAME || 'Livro Sem Filtro',
           email: process.env.EMAIL_FROM_EMAIL,
         },
         to: [{ email: to, name: toName || to }],
@@ -933,5 +933,5 @@ app.get('*', (req, res, next) => {
 const port = Number(process.env.PORT || 8080);
 const host = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
 app.listen(port, host, () => {
-  console.log(`Ex Libris server listening at http://localhost:${port}`);
+  console.log(`Livro Sem Filtro server listening at http://localhost:${port}`);
 });

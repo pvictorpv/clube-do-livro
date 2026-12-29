@@ -211,7 +211,7 @@ h3,
   text-align: left;
 }
 
-.ex-libris-emblem {
+.brand-emblem {
   width: 32px;
   height: 32px;
   border-radius: 6px;
@@ -225,7 +225,7 @@ h3,
   position: relative;
 }
 
-.ex-libris-emblem::after {
+.brand-emblem::after {
   content: '';
   position: absolute;
   left: 4px;
