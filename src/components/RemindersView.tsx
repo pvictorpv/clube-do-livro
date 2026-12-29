@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, Mail, RefreshCw, Send } from 'lucide-react';
-import { formatDateBr } from '../constants/defaultFields';
+import { formatDateBr, formatIsoTimestampBr } from '../constants/defaultFields';
 import { fetchReminderPreview, sendCycleReminders } from '../services/firestoreService';
 import type { Club, ReadingCycle, ReminderPreviewResponse } from '../types';
 
@@ -16,25 +16,39 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(
     null
   );
+  const requestIdRef = useRef(0);
 
-  async function loadPreview() {
-    if (!cycle) return;
+  async function loadPreview(options?: { preserveFeedback?: boolean }) {
+    if (!cycle) {
+      setData(null);
+      return;
+    }
+    const reqId = ++requestIdRef.current;
     setLoading(true);
-    setFeedback(null);
+    if (!options?.preserveFeedback) {
+      setFeedback(null);
+    }
     try {
       const res = await fetchReminderPreview(club.id, cycle.id);
-      setData(res);
+      if (reqId === requestIdRef.current) {
+        setData(res);
+      }
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Erro ao carregar prévia dos lembretes.',
-      });
+      if (reqId === requestIdRef.current) {
+        setFeedback({
+          type: 'error',
+          text: err instanceof Error ? err.message : 'Erro ao carregar prévia dos lembretes.',
+        });
+      }
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }
 
   useEffect(() => {
+    setData(null);
     loadPreview();
   }, [club.id, cycle?.id]);
 
@@ -43,7 +57,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
     setSending(true);
     setFeedback(null);
     try {
-      const res = await sendCycleReminders(club.id, cycle.id, 'deadline', false);
+      const res = await sendCycleReminders(club.id, cycle.id, false);
       const modeText =
         res.providerMode === 'preview'
           ? 'registrados em modo prévia (configure Gmail SMTP ou Brevo nas variáveis de ambiente para envio real)'
@@ -52,7 +66,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
         type: 'success',
         text: `${res.sentCount} lembrete(s) ${modeText}. ${res.skippedCount > 0 ? `${res.skippedCount} ignorado(s) por já terem recebido ou não possuírem e-mail.` : ''}`,
       });
-      await loadPreview();
+      await loadPreview({ preserveFeedback: true });
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -74,7 +88,9 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
   }
 
   const unsentWithEmail = data
-    ? data.deadline.pending.filter((p) => p.email && !p.alreadyNotified)
+    ? data.deadline.pending.filter(
+        (p) => (p.hasValidEmail ?? Boolean(p.email && p.email.includes('@'))) && !p.alreadyNotified
+      )
     : [];
 
   return (
@@ -87,7 +103,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
         <button
           type="button"
           className="btn btn-secondary btn-sm"
-          onClick={loadPreview}
+          onClick={() => loadPreview()}
           disabled={loading}
         >
           <RefreshCw size={14} />
@@ -96,7 +112,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
       </div>
 
       {data && (
-        <div className="alert alert-info" style={{ marginBottom: 20 }}>
+        <div className="alert alert-info" role="status" style={{ marginBottom: 20 }}>
           <Mail size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
             <strong>Canal de envio ativo:</strong>{' '}
@@ -112,6 +128,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
       {feedback && (
         <div
           className={`alert ${feedback.type === 'error' ? 'alert-error' : 'alert-success'}`}
+          role="alert"
           style={{ marginBottom: 18 }}
         >
           {feedback.text}
@@ -177,27 +194,32 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
                 </p>
               ) : (
                 <div className="ledger-list">
-                  {data.deadline.pending.map((p) => (
-                    <div className="ledger-row" key={p.memberId}>
-                      <div>
-                        <strong style={{ fontSize: '0.9rem' }}>{p.name}</strong>
-                        <div className="muted" style={{ fontSize: '0.8rem' }}>
-                          {p.email || 'Sem e-mail cadastrado'}
+                  {data.deadline.pending.map((p) => {
+                    const hasEmail = p.hasValidEmail ?? Boolean(p.email && p.email.includes('@'));
+                    return (
+                      <div className="ledger-row" key={p.memberId}>
+                        <div>
+                          <strong style={{ fontSize: '0.9rem' }}>{p.name}</strong>
+                          <div className="muted" style={{ fontSize: '0.8rem' }}>
+                            {p.email || 'Sem e-mail cadastrado'}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {!hasEmail ? (
+                            <span className="badge">Sem e-mail</span>
+                          ) : p.alreadyNotified ? (
+                            <span className="badge badge-success">
+                              <CheckCircle2 size={12} /> Já notificado
+                            </span>
+                          ) : (
+                            <span className="badge badge-warning">
+                              <Clock size={12} /> Aguardando envio
+                            </span>
+                          )}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        {p.alreadyNotified ? (
-                          <span className="badge badge-success">
-                            <CheckCircle2 size={12} /> Já notificado
-                          </span>
-                        ) : (
-                          <span className="badge badge-warning">
-                            <Clock size={12} /> Aguardando envio
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -226,7 +248,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
                         ({log.recipientEmail})
                       </span>
                       <div className="muted" style={{ fontSize: '0.79rem' }}>
-                        Lembrete perto do prazo • {formatDateBr(log.sentAt.slice(0, 10))}
+                        Lembrete perto do prazo • {formatIsoTimestampBr(log.sentAt)}
                       </div>
                     </div>
                     <span

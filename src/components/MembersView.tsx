@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Copy,
@@ -11,6 +11,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { EMAIL_REGEX } from '../constants/defaultFields';
 import type { Club, ClubMember } from '../types';
 
 interface MembersViewProps {
@@ -43,7 +44,17 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
   const [memberToDelete, setMemberToDelete] = useState<ClubMember | null>(null);
   const [confirmName, setConfirmName] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
+
+  useEffect(() => {
+    if (!memberToDelete) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !removing) setMemberToDelete(null);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [memberToDelete, removing]);
 
   const sortedMembers = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -71,8 +82,12 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
-    if (!inviteName.trim() || !inviteEmail.trim() || !inviteEmail.includes('@')) {
-      setFeedback({ type: 'error', text: 'Informe nome e um e-mail válido para convidar.' });
+    if (!inviteName.trim()) {
+      setFeedback({ type: 'error', text: 'Informe o nome do convidado.' });
+      return;
+    }
+    if (!EMAIL_REGEX.test(inviteEmail.trim())) {
+      setFeedback({ type: 'error', text: 'Informe um e-mail válido para convidar.' });
       return;
     }
     setInviting(true);
@@ -126,7 +141,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
     e.preventDefault();
     if (!memberToDelete || !isDeleteNameMatched) return;
     setRemoving(true);
-    setFeedback(null);
+    setDeleteError(null);
     try {
       const removedName = memberToDelete.name;
       await onRemoveMember(memberToDelete, confirmName.trim());
@@ -134,10 +149,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
       setConfirmName('');
       setFeedback({ type: 'success', text: `${removedName} foi removido(a) do clube.` });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Não foi possível excluir o membro.',
-      });
+      setDeleteError(
+        err instanceof Error ? err.message : 'Não foi possível excluir o membro.'
+      );
     } finally {
       setRemoving(false);
     }
@@ -161,6 +175,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
       {feedback && (
         <div
           className={`alert ${feedback.type === 'error' ? 'alert-error' : 'alert-success'}`}
+          role="alert"
           style={{ marginBottom: 18 }}
         >
           {feedback.text}
@@ -173,6 +188,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
             <div style={{ position: 'relative', maxWidth: 360 }}>
               <input
                 id="members-search-input"
+                aria-label="Consultar membro por nome ou e-mail"
                 className="input"
                 placeholder="Consultar membro por nome..."
                 value={searchTerm}
@@ -181,6 +197,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               />
               <Search
                 size={15}
+                aria-hidden="true"
                 style={{
                   position: 'absolute',
                   left: 12,
@@ -258,6 +275,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                           onClick={() => {
                             setMemberToDelete(member);
                             setConfirmName('');
+                            setDeleteError(null);
                           }}
                         >
                           {isSelf ? <LogOut size={14} /> : <Trash2 size={14} />}
@@ -284,7 +302,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
               <strong className="mono">{club.inviteCode}</strong> para entrar.
             </p>
 
-            <form className="form-stack" onSubmit={handleInvite}>
+            <form className="form-stack" onSubmit={handleInvite} noValidate>
               <div className="form-grid-2">
                 <div className="field-group">
                   <label className="field-label" htmlFor="invite-name">
@@ -339,6 +357,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="Confirmar exclusão de membro"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !removing) setMemberToDelete(null);
+          }}
         >
           <div className="modal-panel" style={{ maxWidth: 480 }}>
             <div className="modal-header">
@@ -358,7 +379,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
               </button>
             </div>
 
-            <form className="form-stack" onSubmit={handleConfirmDelete}>
+            <form className="form-stack" onSubmit={handleConfirmDelete} noValidate>
+              {deleteError && (
+                <div className="alert alert-error" role="alert">
+                  {deleteError}
+                </div>
+              )}
+
               <div className="alert alert-error">
                 <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div>
@@ -397,7 +424,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 </p>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -408,12 +435,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 <button
                   type="submit"
                   id="confirm-remove-member-btn"
-                  className="btn btn-primary"
-                  style={{
-                    background: 'var(--danger)',
-                    borderColor: 'var(--danger)',
-                    color: '#FDFBF7',
-                  }}
+                  className="btn btn-danger-solid"
                   disabled={!isDeleteNameMatched || removing}
                 >
                   <Trash2 size={14} />

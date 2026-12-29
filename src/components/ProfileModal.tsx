@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { LogOut, Mail, X } from 'lucide-react';
+import { EMAIL_REGEX } from '../constants/defaultFields';
 import type { UserProfile } from '../types';
 
 interface ProfileModalProps {
@@ -25,13 +26,21 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !saving) onClose();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, saving]);
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!displayName.trim()) {
       setError('Informe como você quer aparecer no clube.');
       return;
     }
-    if (!reminderEmail.trim() || !reminderEmail.includes('@')) {
+    if (!EMAIL_REGEX.test(reminderEmail.trim())) {
       setError('Informe um e-mail válido para receber lembretes.');
       return;
     }
@@ -52,7 +61,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Perfil e e-mail de lembretes">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Perfil e e-mail de lembretes"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
       <div className="modal-panel">
         <div className="modal-header">
           <div>
@@ -64,8 +81,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </button>
         </div>
 
-        <form className="form-stack" onSubmit={handleSubmit}>
-          {error && <div className="alert alert-error">{error}</div>}
+        <form className="form-stack" onSubmit={handleSubmit} noValidate>
+          {error && (
+            <div className="alert alert-error" role="alert">
+              {error}
+            </div>
+          )}
 
           <div className="field-group">
             <label className="field-label" htmlFor="profile-name">
@@ -117,7 +138,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             />
           </label>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, paddingTop: 6 }}>
+          <div className="modal-footer-split">
             <button
               type="button"
               id="profile-signout-btn"
@@ -128,7 +149,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <span>Sair da conta</span>
             </button>
 
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="modal-footer-actions">
               <button type="button" className="btn btn-secondary" onClick={onClose}>
                 Cancelar
               </button>

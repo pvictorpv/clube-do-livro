@@ -155,6 +155,7 @@ export interface ReminderRecipient {
   email: string;
   phone?: string;
   status: MemberStatus;
+  hasValidEmail?: boolean;
   alreadyNotified: boolean;
 }
 

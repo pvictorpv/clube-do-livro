@@ -6,7 +6,7 @@ import express from 'express';
 import nodemailer from 'nodemailer';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore } from 'firebase-admin/firestore';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,7 +21,105 @@ const adminAuth = getAuth(adminApp);
 const adminDb = getFirestore(adminApp, firebaseConfig.firestoreDatabaseId);
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '512kb' }));
+
+// Security headers on all responses
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  next();
+});
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const SAFE_DOC_ID_REGEX = /^[A-Za-z0-9_-]{1,128}$/;
+const DEFAULT_PUBLIC_APP_URL = 'https://livrosemfiltro.cloud.run';
+
+function getAppBaseUrl() {
+  if (process.env.APP_BASE_URL) {
+    return process.env.APP_BASE_URL.replace(/\/+$/, '');
+  }
+  if (process.env.K_SERVICE) {
+    return DEFAULT_PUBLIC_APP_URL;
+  }
+  const port = Number(process.env.PORT || 8080);
+  return `http://localhost:${port}`;
+}
+
+function getTodayIsoSaoPaulo() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function readStringField(val, maxLen) {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function safeTimingEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+// Lightweight per-IP/user in-memory sliding-window rate limiter
+function createRateLimiter({ windowMs, max, keyFn, message }) {
+  const buckets = new Map();
+  let lastPrune = Date.now();
+
+  return (req, res, next) => {
+    const now = Date.now();
+    if (now - lastPrune > windowMs * 2) {
+      for (const [k, entry] of buckets.entries()) {
+        if (now - entry.start > windowMs) buckets.delete(k);
+      }
+      lastPrune = now;
+    }
+
+    const key = keyFn ? keyFn(req) : req.ip || 'unknown';
+    const existing = buckets.get(key);
+    if (!existing || now - existing.start > windowMs) {
+      buckets.set(key, { start: now, count: 1 });
+      return next();
+    }
+
+    existing.count += 1;
+    if (existing.count > max) {
+      return res.status(429).json({
+        error: message || 'Muitas tentativas em sequência. Aguarde um instante e tente novamente.',
+      });
+    }
+    return next();
+  };
+}
+
+const booksSearchLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 45,
+  message: 'Muitas buscas de livros em sequência. Aguarde alguns segundos.',
+});
+
+const joinClubLimiter = createRateLimiter({
+  windowMs: 5 * 60_000,
+  max: 15,
+  keyFn: (req) => req.user?.uid || req.ip || 'unknown',
+  message: 'Muitas tentativas de código de convite. Aguarde alguns minutos.',
+});
+
+const sendReminderLimiter = createRateLimiter({
+  windowMs: 5 * 60_000,
+  max: 10,
+  keyFn: (req) => `${req.user?.uid || req.ip}:${req.params.clubId}`,
+  message: 'Muitos disparos de lembretes em sequência. Aguarde alguns minutos.',
+});
 
 function formatNameListPt(names) {
   const clean = [...new Set(names.map((n) => (n || '').trim()).filter(Boolean))];
@@ -31,32 +129,17 @@ function formatNameListPt(names) {
   return `${clean.slice(0, -1).join(', ')} e ${clean[clean.length - 1]}`;
 }
 
-function buildContributorsSummary(entries, type) {
-  const finalNames = entries.filter((e) => e.hasFinalSubmission).map((e) => e.memberName);
-  const anyNames = entries
-    .filter((e) => e.hasFinalSubmission || e.hasMidPeriodSubmission)
+function buildContributorsSummary(entries) {
+  const finalNames = entries
+    .filter((e) => e.hasFinalSubmission && Number(e.rating) > 0)
     .map((e) => e.memberName);
 
-  if (type === 'deadline') {
-    if (finalNames.length === 0) {
-      return 'Ainda ninguém finalizou a avaliação completa — seja a primeira pessoa a abrir o caderno do mês!';
-    }
-    const list = formatNameListPt(finalNames);
-    const verb = finalNames.length === 1 ? 'já contribuiu' : 'já contribuíram';
-    return `${list} ${verb} com nota e avaliação.`;
+  if (finalNames.length === 0) {
+    return 'Ainda ninguém finalizou a avaliação completa — seja a primeira pessoa a abrir o caderno do mês!';
   }
-
-  if (finalNames.length > 0 && finalNames.length === anyNames.length) {
-    const list = formatNameListPt(finalNames);
-    const verb = finalNames.length === 1 ? 'já contribuiu' : 'já contribuíram';
-    return `${list} ${verb} com nota e avaliação.`;
-  }
-  if (anyNames.length > 0) {
-    const list = formatNameListPt(anyNames);
-    const verb = anyNames.length === 1 ? 'já contribuiu' : 'já contribuíram';
-    return `${list} ${verb} com impressões ou avaliação no clube.`;
-  }
-  return 'Ainda ninguém registrou suas impressões deste livro — que tal inaugurar a conversa?';
+  const list = formatNameListPt(finalNames);
+  const verb = finalNames.length === 1 ? 'já contribuiu' : 'já contribuíram';
+  return `${list} ${verb} com nota e avaliação.`;
 }
 
 function formatDateBr(isoDate) {
@@ -65,41 +148,10 @@ function formatDateBr(isoDate) {
   return `${d}/${m}/${y}`;
 }
 
-function buildReminderContent({ club, cycle, recipientName, type, contributorsSummary, appUrl }) {
+function buildReminderContent({ club, cycle, recipientName, contributorsSummary, appUrl }) {
   const firstName = (recipientName || 'Leitor(a)').trim().split(' ')[0];
   const meetingDateBr = formatDateBr(cycle.meetingDate);
   const bookLabel = `"${cycle.bookTitle}" (${cycle.bookAuthor})`;
-
-  if (type === 'mid_period') {
-    const subject = `[${club.name}] Metade do mês: como está a leitura de ${cycle.bookTitle}?`;
-    const intro = `Oi, ${firstName}! Chegamos à metade do nosso ciclo de leitura de ${bookLabel} e notamos que você ainda não registrou nada no clube.`;
-    const encouragement =
-      'Compartilhe rapidinho suas primeiras impressões (ou já deixe sua avaliação completa se terminou) — sua visão deixa o nosso debate ainda mais rico!';
-    const text = [
-      intro,
-      '',
-      contributorsSummary,
-      '',
-      encouragement,
-      '',
-      `Dia provável da reunião: ${meetingDateBr}.`,
-      `Acesse o clube: ${appUrl}`,
-    ].join('\n');
-
-    const html = buildEmailHtml({
-      clubName: club.name,
-      eyebrow: 'LEMBRETE DE MEIO DE CICLO',
-      title: `Como está a leitura de ${cycle.bookTitle}?`,
-      greeting: `Oi, ${firstName}!`,
-      body: intro,
-      contributorsSummary,
-      encouragement,
-      meetingLine: `Dia provável da reunião: ${meetingDateBr}`,
-      ctaLabel: 'Registrar minhas impressões',
-      appUrl,
-    });
-    return { subject, text, html };
-  }
 
   const subject = `[${club.name}] Reta final! Falta pouco para o debate de ${cycle.bookTitle}`;
   const intro = `Oi, ${firstName}! O dia provável da nossa reunião para debater ${bookLabel} está chegando (${meetingDateBr}) e ainda falta a sua avaliação final.`;
@@ -261,6 +313,10 @@ async function requireAuth(req, res, next) {
 }
 
 async function computeReminderPlan(clubId, cycleId) {
+  if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+    throw Object.assign(new Error('Identificador inválido.'), { status: 400 });
+  }
+
   const [clubSnap, cycleSnap, membersSnap, contactsSnap, entriesSnap, logsSnap] = await Promise.all([
     adminDb.collection('clubs').doc(clubId).get(),
     adminDb.collection('cycles').doc(cycleId).get(),
@@ -289,7 +345,6 @@ async function computeReminderPlan(clubId, cycleId) {
       id: d.id,
       ...d.data(),
       email: contact.email || d.data().email || '',
-      phone: contact.phone || d.data().phone || '',
     };
   });
   const entries = entriesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -300,40 +355,31 @@ async function computeReminderPlan(clubId, cycleId) {
     if (e.userId) entryByUserId.set(e.userId, e);
   }
 
+  // Only actual sent deliveries mark a recipient as already notified;
+  // preview logs never block a future real delivery once SMTP/Brevo is configured.
   const sentSet = new Set(
-    logs.filter((l) => l.status === 'sent' || l.status === 'preview').map((l) => `${l.type}:${(l.recipientEmail || '').toLowerCase()}`)
+    logs
+      .filter((l) => l.status === 'sent' && l.type === 'deadline')
+      .map((l) => String(l.recipientEmail || '').trim().toLowerCase())
+      .filter(Boolean)
   );
 
-  const midPending = [];
   const deadlinePending = [];
 
   for (const m of members) {
     if (m.remindersEnabled === false) continue;
     const entry = m.userId ? entryByUserId.get(m.userId) : null;
-    const hasAnything = Boolean(entry && (entry.hasMidPeriodSubmission || entry.hasFinalSubmission));
-    const hasFinal = Boolean(entry && entry.hasFinalSubmission);
-    const emailLower = (m.email || '').trim().toLowerCase();
-
-    if (!hasAnything) {
-      midPending.push({
-        memberId: m.id,
-        name: m.name,
-        email: m.email || '',
-        phone: m.phone || '',
-        status: m.status,
-        alreadyNotified: emailLower ? sentSet.has(`mid_period:${emailLower}`) : false,
-      });
-    }
+    const hasFinal = Boolean(entry && entry.hasFinalSubmission && Number(entry.rating) > 0);
+    const emailLower = String(m.email || '').trim().toLowerCase();
 
     if (!hasFinal) {
       deadlinePending.push({
         memberId: m.id,
         name: m.name,
         email: m.email || '',
-        phone: m.phone || '',
         status: m.status,
-        hasMidPeriodOnly: Boolean(entry && entry.hasMidPeriodSubmission && !hasFinal),
-        alreadyNotified: emailLower ? sentSet.has(`deadline:${emailLower}`) : false,
+        hasValidEmail: EMAIL_REGEX.test(emailLower),
+        alreadyNotified: emailLower ? sentSet.has(emailLower) : false,
       });
     }
   }
@@ -344,9 +390,7 @@ async function computeReminderPlan(clubId, cycleId) {
     members,
     entries,
     logs: logs.sort((a, b) => String(b.sentAt || '').localeCompare(String(a.sentAt || ''))),
-    midSummary: buildContributorsSummary(entries, 'mid_period'),
-    deadlineSummary: buildContributorsSummary(entries, 'deadline'),
-    midPending,
+    deadlineSummary: buildContributorsSummary(entries),
     deadlinePending,
     providerMode: getEmailProviderMode(),
   };
@@ -385,13 +429,13 @@ function isLatinScript(text) {
   return /^[A-Za-zÀ-ÖØ-öø-ÿ0-9\s.,'’\-()&]+$/.test(text);
 }
 
-app.get('/api/books/search', async (req, res) => {
-  const q = String(req.query.q || '').trim();
+app.get('/api/books/search', booksSearchLimiter, async (req, res) => {
+  const q = readStringField(typeof req.query.q === 'string' ? req.query.q : '', 120);
   if (q.length < 2) {
     return res.json({ books: [] });
   }
 
-  // 1. Primary: Apple Books Brazil (editions published in Brazil with Portuguese titles, authors, and synopses)
+  // 1. Primary: Apple Books Brazil (Brazilian Portuguese titles, authors, and synopses)
   try {
     const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=br&media=ebook&lang=pt_br&limit=16`;
     const itRes = await fetch(itunesUrl, { signal: AbortSignal.timeout(7000) });
@@ -402,8 +446,8 @@ app.get('/api/books/search', async (req, res) => {
         const seen = new Set();
         const books = [];
         for (const item of results) {
-          const title = String(item.trackName || '').trim();
-          const author = String(item.artistName || '').trim();
+          const title = String(item.trackName || '').trim().slice(0, 160);
+          const author = String(item.artistName || '').trim().slice(0, 120);
           if (!title || !author) continue;
           const dedupeKey = normalizeBookKey(title, author);
           if (seen.has(dedupeKey)) continue;
@@ -411,7 +455,8 @@ app.get('/api/books/search', async (req, res) => {
           const rawArt = String(item.artworkUrl100 || item.artworkUrl60 || '');
           const coverUrl = rawArt
             .replace(/^http:\/\//i, 'https://')
-            .replace(/100x100bb|60x60bb/g, '600x600bb');
+            .replace(/100x100bb|60x60bb/g, '600x600bb')
+            .slice(0, 600);
           books.push({
             source: 'apple_books',
             externalId: String(item.trackId || dedupeKey),
@@ -443,12 +488,12 @@ app.get('/api/books/search', async (req, res) => {
         const books = items.map((item) => {
           const info = item.volumeInfo || {};
           const rawThumb = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || '';
-          const coverUrl = rawThumb.replace(/^http:\/\//i, 'https://');
+          const coverUrl = rawThumb.replace(/^http:\/\//i, 'https://').slice(0, 600);
           return {
             source: 'google_books',
             externalId: item.id,
-            title: info.title || 'Sem título',
-            author: Array.isArray(info.authors) ? info.authors.join(', ') : 'Autor desconhecido',
+            title: String(info.title || 'Sem título').slice(0, 160),
+            author: (Array.isArray(info.authors) ? info.authors.join(', ') : 'Autor desconhecido').slice(0, 120),
             coverUrl,
             synopsis: decodeHtmlEntities(info.description || '').slice(0, 1200),
             pages: typeof info.pageCount === 'number' ? info.pageCount : undefined,
@@ -473,11 +518,11 @@ app.get('/api/books/search', async (req, res) => {
         .map((doc) => {
           const authors = Array.isArray(doc.author_name) ? doc.author_name : [];
           const latinAuthors = authors.filter((a) => isLatinScript(a));
-          const author = (latinAuthors.length > 0 ? latinAuthors : authors).join(', ') || 'Autor desconhecido';
+          const author = ((latinAuthors.length > 0 ? latinAuthors : authors).join(', ') || 'Autor desconhecido').slice(0, 120);
           return {
             source: 'open_library',
             externalId: doc.key || doc.title,
-            title: doc.title || 'Sem título',
+            title: String(doc.title || 'Sem título').slice(0, 160),
             author,
             coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg` : '',
             synopsis: '',
@@ -495,9 +540,9 @@ app.get('/api/books/search', async (req, res) => {
   return res.json({ books: [] });
 });
 
-app.get('/api/books/pages', async (req, res) => {
-  const rawTitle = String(req.query.title || '').trim();
-  const rawAuthor = String(req.query.author || '').trim();
+app.get('/api/books/pages', booksSearchLimiter, async (req, res) => {
+  const rawTitle = readStringField(typeof req.query.title === 'string' ? req.query.title : '', 160);
+  const rawAuthor = readStringField(typeof req.query.author === 'string' ? req.query.author : '', 120);
   if (!rawTitle) {
     return res.json({ pages: null });
   }
@@ -512,42 +557,43 @@ app.get('/api/books/pages', async (req, res) => {
     `https://openlibrary.org/search.json?title=${encodeURIComponent(cleanTitle)}&fields=number_of_pages_median&limit=6`,
   ];
 
-  for (const url of candidateUrls) {
+  // Query candidates concurrently with tight timeout so lookup never stalls UI
+  const lookups = candidateUrls.map(async (url) => {
     try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
-      if (!r.ok) continue;
+      const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+      if (!r.ok) return null;
       const data = await r.json();
       const docs = Array.isArray(data.docs) ? data.docs : [];
       const found = docs.find(
         (d) => typeof d.number_of_pages_median === 'number' && d.number_of_pages_median > 0
       );
-      if (found) {
-        return res.json({ pages: Math.round(found.number_of_pages_median) });
-      }
-    } catch (err) {
-      console.warn('Open Library pages lookup error:', err?.message || err);
+      return found ? Math.round(found.number_of_pages_median) : null;
+    } catch {
+      return null;
     }
-  }
+  });
 
-  return res.json({ pages: null });
+  const results = await Promise.all(lookups);
+  const pages = results.find((p) => typeof p === 'number' && p > 0) || null;
+  return res.json({ pages });
 });
 
-app.post('/api/clubs/join', requireAuth, async (req, res) => {
+app.post('/api/clubs/join', requireAuth, joinClubLimiter, async (req, res) => {
   try {
-    const rawCode = String(req.body?.inviteCode || '').trim().toUpperCase();
-    const displayName = String(req.body?.displayName || req.user.name || req.user.email?.split('@')[0] || 'Membro')
-      .trim()
-      .slice(0, 80);
-    const reminderEmail = String(req.body?.reminderEmail || req.user.email || '')
-      .trim()
-      .toLowerCase()
-      .slice(0, 160);
-    const phone = String(req.body?.phone || '').trim().slice(0, 30);
+    const rawCode = readStringField(req.body?.inviteCode, 24).toUpperCase();
+    const displayName =
+      readStringField(req.body?.displayName, 80) ||
+      readStringField(req.user.name, 80) ||
+      readStringField(req.user.email?.split('@')[0], 80) ||
+      'Membro';
+    const reminderEmail = (
+      readStringField(req.body?.reminderEmail, 160) || readStringField(req.user.email, 160)
+    ).toLowerCase();
 
-    if (!rawCode || rawCode.length < 4) {
+    if (!rawCode || rawCode.length < 4 || !/^[A-Z0-9-]+$/.test(rawCode)) {
       return res.status(400).json({ error: 'Informe um código de convite válido.' });
     }
-    if (!reminderEmail || !reminderEmail.includes('@')) {
+    if (!EMAIL_REGEX.test(reminderEmail)) {
       return res.status(400).json({ error: 'Informe um e-mail válido para receber lembretes.' });
     }
 
@@ -562,50 +608,34 @@ app.post('/api/clubs/join', requireAuth, async (req, res) => {
     }
 
     const clubDoc = clubsSnap.docs[0];
-    const club = clubDoc.data();
     const clubId = clubDoc.id;
     const uid = req.user.uid;
     const now = new Date().toISOString();
 
-    await adminDb.collection('users').doc(uid).set(
+    // Preserve user's existing remindersEnabled preference if profile already exists
+    const userRef = adminDb.collection('users').doc(uid);
+    const existingUserSnap = await userRef.get();
+    const existingRemindersEnabled = existingUserSnap.exists
+      ? existingUserSnap.data()?.remindersEnabled !== false
+      : true;
+
+    await userRef.set(
       {
         uid,
         displayName,
         email: (req.user.email || reminderEmail).toLowerCase(),
         reminderEmail,
         photoURL: req.user.picture || '',
-        remindersEnabled: true,
+        remindersEnabled: existingRemindersEnabled,
+        ...(existingUserSnap.exists ? {} : { createdAt: now }),
         updatedAt: now,
       },
       { merge: true }
     );
 
     const membershipId = `${clubId}_${uid}`;
-    const existingMemberSnap = await adminDb.collection('clubMembers').doc(membershipId).get();
-
-    if (existingMemberSnap.exists) {
-      await adminDb.collection('clubMembers').doc(membershipId).update({
-        name: displayName,
-        status: 'active',
-        updatedAt: now,
-      });
-      await adminDb.collection('clubMemberContacts').doc(membershipId).set(
-        {
-          id: membershipId,
-          clubId,
-          userId: uid,
-          email: reminderEmail,
-          ...(phone ? { phone } : {}),
-          updatedAt: now,
-        },
-        { merge: true }
-      );
-      await clubDoc.ref.update({
-        memberIds: FieldValue.arrayUnion(uid),
-        updatedAt: now,
-      });
-      return res.json({ clubId, clubName: club.name, alreadyMember: true });
-    }
+    const memberRef = adminDb.collection('clubMembers').doc(membershipId);
+    const contactRef = adminDb.collection('clubMemberContacts').doc(membershipId);
 
     const [invitedSnap, invitedContactsSnap] = await Promise.all([
       adminDb
@@ -622,163 +652,287 @@ app.post('/api/clubs/join', requireAuth, async (req, res) => {
     }
 
     const userEmails = new Set(
-      [reminderEmail, (req.user.email || '').toLowerCase()].filter(Boolean)
+      [reminderEmail, String(req.user.email || '').toLowerCase()].filter(Boolean)
     );
-    const matchedInvited = invitedSnap.docs.find((d) => {
+    const matchedInvitedDocs = invitedSnap.docs.filter((d) => {
       const contact = invitedContactMap.get(d.id);
       const invitedEmail = String(contact?.email || d.data().email || '').trim().toLowerCase();
       return userEmails.has(invitedEmail);
     });
 
-    let role = 'member';
-    let rotationOrder = Array.isArray(club.rotationOrder) ? [...club.rotationOrder] : [];
+    const result = await adminDb.runTransaction(async (tx) => {
+      const [freshClubSnap, existingMemberSnap] = await Promise.all([
+        tx.get(clubDoc.ref),
+        tx.get(memberRef),
+      ]);
+      if (!freshClubSnap.exists) {
+        throw Object.assign(new Error('Clube não encontrado.'), { status: 404 });
+      }
+      const freshClub = freshClubSnap.data();
+      const memberIds = Array.isArray(freshClub.memberIds) ? [...freshClub.memberIds] : [];
+      let rotationOrder = Array.isArray(freshClub.rotationOrder) ? [...freshClub.rotationOrder] : [];
 
-    if (matchedInvited) {
-      const invData = matchedInvited.data();
-      const invContact = invitedContactMap.get(matchedInvited.id) || {};
-      role = 'member';
-      const idx = rotationOrder.indexOf(matchedInvited.id);
-      if (idx >= 0) {
-        rotationOrder[idx] = uid;
-      } else if (!rotationOrder.includes(uid)) {
-        rotationOrder.push(uid);
+      if (existingMemberSnap.exists) {
+        tx.update(memberRef, {
+          name: displayName,
+          status: 'active',
+          updatedAt: now,
+        });
+        tx.set(
+          contactRef,
+          {
+            id: membershipId,
+            clubId,
+            userId: uid,
+            email: reminderEmail,
+            updatedAt: now,
+          },
+          { merge: true }
+        );
+        if (!memberIds.includes(uid)) memberIds.push(uid);
+        tx.update(clubDoc.ref, {
+          memberIds,
+          updatedAt: now,
+        });
+        return { clubName: freshClub.name, alreadyMember: true };
       }
 
-      await adminDb.collection('clubMembers').doc(membershipId).set({
-        id: membershipId,
-        clubId,
-        userId: uid,
-        name: displayName || invData.name,
-        role: 'member',
-        status: 'active',
-        remindersEnabled: invData.remindersEnabled !== false,
-        joinedAt: now,
-        updatedAt: now,
-      });
-      await adminDb.collection('clubMemberContacts').doc(membershipId).set({
-        id: membershipId,
-        clubId,
-        userId: uid,
-        email: reminderEmail,
-        phone: phone || invContact.phone || '',
-        updatedAt: now,
-      });
-      await matchedInvited.ref.delete();
-      await adminDb.collection('clubMemberContacts').doc(matchedInvited.id).delete().catch(() => {});
-    } else {
-      if (!rotationOrder.includes(uid)) {
-        rotationOrder.push(uid);
+      const matchedIds = new Set(matchedInvitedDocs.map((d) => d.id));
+      const firstMatched = matchedInvitedDocs[0];
+
+      if (firstMatched) {
+        const invData = firstMatched.data();
+        let replaced = false;
+        rotationOrder = rotationOrder.reduce((acc, key) => {
+          if (matchedIds.has(key)) {
+            if (!replaced && !acc.includes(uid)) {
+              acc.push(uid);
+              replaced = true;
+            }
+          } else {
+            acc.push(key);
+          }
+          return acc;
+        }, []);
+        if (!rotationOrder.includes(uid)) {
+          rotationOrder.push(uid);
+        }
+
+        tx.set(memberRef, {
+          id: membershipId,
+          clubId,
+          userId: uid,
+          name: displayName || invData.name,
+          role: 'member',
+          status: 'active',
+          remindersEnabled: existingRemindersEnabled,
+          joinedAt: now,
+          updatedAt: now,
+        });
+        tx.set(contactRef, {
+          id: membershipId,
+          clubId,
+          userId: uid,
+          email: reminderEmail,
+          updatedAt: now,
+        });
+        for (const invDoc of matchedInvitedDocs) {
+          tx.delete(invDoc.ref);
+          tx.delete(adminDb.collection('clubMemberContacts').doc(invDoc.id));
+        }
+      } else {
+        if (!rotationOrder.includes(uid)) {
+          rotationOrder.push(uid);
+        }
+        tx.set(memberRef, {
+          id: membershipId,
+          clubId,
+          userId: uid,
+          name: displayName,
+          role: 'member',
+          status: 'active',
+          remindersEnabled: existingRemindersEnabled,
+          joinedAt: now,
+          updatedAt: now,
+        });
+        tx.set(contactRef, {
+          id: membershipId,
+          clubId,
+          userId: uid,
+          email: reminderEmail,
+          updatedAt: now,
+        });
       }
-      await adminDb.collection('clubMembers').doc(membershipId).set({
-        id: membershipId,
-        clubId,
-        userId: uid,
-        name: displayName,
-        role: 'member',
-        status: 'active',
-        remindersEnabled: true,
-        joinedAt: now,
+
+      if (!memberIds.includes(uid)) memberIds.push(uid);
+      tx.update(clubDoc.ref, {
+        memberIds,
+        rotationOrder,
         updatedAt: now,
       });
-      await adminDb.collection('clubMemberContacts').doc(membershipId).set({
-        id: membershipId,
-        clubId,
-        userId: uid,
-        email: reminderEmail,
-        phone,
-        updatedAt: now,
-      });
-    }
 
-    const clubUpdate = {
-      memberIds: FieldValue.arrayUnion(uid),
-      rotationOrder,
-      updatedAt: now,
-    };
-    await clubDoc.ref.update(clubUpdate);
+      return { clubName: freshClub.name, alreadyMember: false };
+    });
 
-    return res.json({ clubId, clubName: club.name, alreadyMember: false });
+    return res.json({ clubId, clubName: result.clubName, alreadyMember: result.alreadyMember });
   } catch (err) {
     console.error('POST /api/clubs/join error:', err);
-    return res.status(500).json({ error: 'Não foi possível entrar no clube agora.' });
+    return res.status(err.status || 500).json({ error: err.message || 'Não foi possível entrar no clube agora.' });
   }
 });
 
 app.post('/api/clubs/:clubId/members/remove', requireAuth, async (req, res) => {
   try {
     const { clubId } = req.params;
-    const targetMemberId = String(req.body?.memberId || '').trim();
-    const confirmName = String(req.body?.confirmName || '').trim();
+    const targetMemberId = readStringField(req.body?.memberId, 128);
+    const confirmName = readStringField(req.body?.confirmName, 120);
 
-    if (!targetMemberId) {
-      return res.status(400).json({ error: 'Membro não especificado.' });
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(targetMemberId)) {
+      return res.status(400).json({ error: 'Identificador de clube ou membro inválido.' });
     }
 
-    const [clubSnap, memberSnap] = await Promise.all([
+    const clubRef = adminDb.collection('clubs').doc(clubId);
+    const memberRef = adminDb.collection('clubMembers').doc(targetMemberId);
+    const contactRef = adminDb.collection('clubMemberContacts').doc(targetMemberId);
+
+    const outcome = await adminDb.runTransaction(async (tx) => {
+      const [clubSnap, memberSnap] = await Promise.all([tx.get(clubRef), tx.get(memberRef)]);
+      if (!clubSnap.exists) {
+        throw Object.assign(new Error('Clube não encontrado.'), { status: 404 });
+      }
+      if (!memberSnap.exists) {
+        throw Object.assign(new Error('Membro não encontrado neste clube.'), { status: 404 });
+      }
+
+      const club = clubSnap.data();
+      const member = memberSnap.data();
+      if (member.clubId !== clubId) {
+        throw Object.assign(new Error('Membro não pertence a este clube.'), { status: 400 });
+      }
+
+      const callerUid = req.user.uid;
+      const isCallerAdmin = Array.isArray(club.adminIds) && club.adminIds.includes(callerUid);
+      const isSelf = Boolean(member.userId && member.userId === callerUid);
+
+      if (!isCallerAdmin && !isSelf) {
+        throw Object.assign(new Error('Sem permissão para excluir este membro.'), { status: 403 });
+      }
+
+      if (member.userId && member.userId === club.ownerId) {
+        throw Object.assign(new Error('O criador do clube não pode ser removido.'), { status: 400 });
+      }
+
+      const expectedName = String(member.name || '').trim().toLowerCase();
+      if (!expectedName || confirmName.toLowerCase() !== expectedName) {
+        throw Object.assign(
+          new Error(`Digite exatamente "${member.name}" para confirmar a exclusão.`),
+          { status: 400 }
+        );
+      }
+
+      const prevRotation = Array.isArray(club.rotationOrder) ? club.rotationOrder : [];
+      const keyToRemove = member.userId || targetMemberId;
+      const removedIndex = prevRotation.findIndex(
+        (id) => id === keyToRemove || id === targetMemberId
+      );
+      const nextRotation = prevRotation.filter(
+        (id) => id !== keyToRemove && id !== targetMemberId
+      );
+
+      let nextRotationIndex = Number(club.currentRotationIndex || 0);
+      if (nextRotation.length === 0) {
+        nextRotationIndex = 0;
+      } else {
+        if (removedIndex >= 0 && removedIndex < nextRotationIndex) {
+          nextRotationIndex = Math.max(0, nextRotationIndex - 1);
+        }
+        if (nextRotationIndex >= nextRotation.length) {
+          nextRotationIndex = 0;
+        }
+      }
+
+      const nextMemberIds = (Array.isArray(club.memberIds) ? club.memberIds : []).filter(
+        (id) => id !== member.userId
+      );
+      const nextAdminIds = (Array.isArray(club.adminIds) ? club.adminIds : []).filter(
+        (id) => id !== member.userId
+      );
+
+      tx.delete(memberRef);
+      tx.delete(contactRef);
+      tx.update(clubRef, {
+        memberIds: nextMemberIds,
+        adminIds: nextAdminIds,
+        rotationOrder: nextRotation,
+        currentRotationIndex: nextRotationIndex,
+        updatedAt: new Date().toISOString(),
+      });
+
+      return { isSelf };
+    });
+
+    return res.json({ removed: true, isSelf: outcome.isSelf });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/members/remove error:', err);
+    return res
+      .status(err.status || 500)
+      .json({ error: err.message || 'Não foi possível excluir o membro agora.' });
+  }
+});
+
+// Admin-only cycle deletion that also cleans up entries and orphaned reminderLogs
+app.delete('/api/clubs/:clubId/cycles/:cycleId', requireAuth, async (req, res) => {
+  try {
+    const { clubId, cycleId } = req.params;
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+      return res.status(400).json({ error: 'Identificador inválido.' });
+    }
+
+    const [clubSnap, cycleSnap] = await Promise.all([
       adminDb.collection('clubs').doc(clubId).get(),
-      adminDb.collection('clubMembers').doc(targetMemberId).get(),
+      adminDb.collection('cycles').doc(cycleId).get(),
     ]);
 
     if (!clubSnap.exists) {
       return res.status(404).json({ error: 'Clube não encontrado.' });
     }
-    if (!memberSnap.exists) {
-      return res.status(404).json({ error: 'Membro não encontrado neste clube.' });
+    if (!cycleSnap.exists) {
+      return res.status(404).json({ error: 'Ciclo não encontrado.' });
     }
 
     const club = clubSnap.data();
-    const member = memberSnap.data();
-    if (member.clubId !== clubId) {
-      return res.status(400).json({ error: 'Membro não pertence a este clube.' });
+    const cycle = cycleSnap.data();
+    if (cycle.clubId !== clubId) {
+      return res.status(400).json({ error: 'Ciclo não pertence a este clube.' });
     }
 
-    const callerUid = req.user.uid;
-    const isCallerAdmin = Array.isArray(club.adminIds) && club.adminIds.includes(callerUid);
-    const isSelf = Boolean(member.userId && member.userId === callerUid);
-
-    if (!isCallerAdmin && !isSelf) {
-      return res.status(403).json({ error: 'Sem permissão para excluir este membro.' });
+    if (!Array.isArray(club.adminIds) || !club.adminIds.includes(req.user.uid)) {
+      return res.status(403).json({ error: 'Apenas administradores podem excluir o livro do mês.' });
     }
 
-    if (member.userId && member.userId === club.ownerId) {
-      return res.status(400).json({
-        error: 'O criador do clube não pode ser removido.',
-      });
+    const [entriesSnap, logsSnap] = await Promise.all([
+      adminDb.collection('entries').where('cycleId', '==', cycleId).get(),
+      adminDb.collection('reminderLogs').where('cycleId', '==', cycleId).get(),
+    ]);
+
+    const refs = [
+      cycleSnap.ref,
+      ...entriesSnap.docs.map((d) => d.ref),
+      ...logsSnap.docs.map((d) => d.ref),
+    ];
+
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = adminDb.batch();
+      for (const ref of refs.slice(i, i + 400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
     }
 
-    const expectedName = String(member.name || '').trim().toLowerCase();
-    if (!expectedName || confirmName.toLowerCase() !== expectedName) {
-      return res.status(400).json({
-        error: `Digite exatamente "${member.name}" para confirmar a exclusão.`,
-      });
-    }
-
-    const keyToRemove = member.userId || targetMemberId;
-    const nextRotation = (Array.isArray(club.rotationOrder) ? club.rotationOrder : []).filter(
-      (id) => id !== keyToRemove && id !== targetMemberId
-    );
-    const nextMemberIds = (Array.isArray(club.memberIds) ? club.memberIds : []).filter(
-      (id) => id !== member.userId
-    );
-    const nextAdminIds = (Array.isArray(club.adminIds) ? club.adminIds : []).filter(
-      (id) => id !== member.userId
-    );
-
-    const batch = adminDb.batch();
-    batch.delete(adminDb.collection('clubMembers').doc(targetMemberId));
-    batch.delete(adminDb.collection('clubMemberContacts').doc(targetMemberId));
-    batch.update(clubSnap.ref, {
-      memberIds: nextMemberIds,
-      adminIds: nextAdminIds,
-      rotationOrder: nextRotation,
-      updatedAt: new Date().toISOString(),
-    });
-    await batch.commit();
-
-    return res.json({ removed: true, isSelf });
+    return res.json({ deleted: true, removedEntries: entriesSnap.size, removedLogs: logsSnap.size });
   } catch (err) {
-    console.error('POST /api/clubs/:clubId/members/remove error:', err);
-    return res.status(500).json({ error: 'Não foi possível excluir o membro agora.' });
+    console.error('DELETE /api/clubs/:clubId/cycles/:cycleId error:', err);
+    return res.status(500).json({ error: 'Não foi possível excluir o livro do mês agora.' });
   }
 });
 
@@ -790,7 +944,7 @@ app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, asy
       return res.status(403).json({ error: 'Apenas administradores do clube podem gerenciar lembretes.' });
     }
 
-    const appUrl = process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
+    const appUrl = getAppBaseUrl();
     const sampleDeadlineName = plan.deadlinePending[0]?.name || 'Membro';
 
     return res.json({
@@ -804,7 +958,6 @@ app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, asy
           club: plan.club,
           cycle: plan.cycle,
           recipientName: sampleDeadlineName,
-          type: 'deadline',
           contributorsSummary: plan.deadlineSummary,
           appUrl,
         }),
@@ -817,174 +970,190 @@ app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, asy
   }
 });
 
-app.post('/api/clubs/:clubId/cycles/:cycleId/reminders/send', requireAuth, async (req, res) => {
-  try {
-    const { clubId, cycleId } = req.params;
-    const type = 'deadline';
-    const forceResend = Boolean(req.body?.forceResend);
-
-    const plan = await computeReminderPlan(clubId, cycleId);
-    if (!Array.isArray(plan.club.adminIds) || !plan.club.adminIds.includes(req.user.uid)) {
-      return res.status(403).json({ error: 'Apenas administradores do clube podem disparar lembretes.' });
-    }
-
-    const pendingList = plan.deadlinePending;
-    const contributorsSummary = plan.deadlineSummary;
-    const appUrl = process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
-
-    const results = [];
-    let sentCount = 0;
-    let skippedCount = 0;
-
-    for (const recipient of pendingList) {
-      if (!recipient.email || !recipient.email.includes('@')) {
-        skippedCount += 1;
-        results.push({ name: recipient.name, status: 'skipped_no_email' });
-        continue;
-      }
-      if (recipient.alreadyNotified && !forceResend) {
-        skippedCount += 1;
-        results.push({ name: recipient.name, email: recipient.email, status: 'skipped_duplicate' });
-        continue;
-      }
-
-      const content = buildReminderContent({
-        club: plan.club,
-        cycle: plan.cycle,
-        recipientName: recipient.name,
-        type,
-        contributorsSummary,
-        appUrl,
-      });
-
-      const emailHash = crypto.createHash('sha1').update(recipient.email.toLowerCase()).digest('hex').slice(0, 12);
-      const logId = forceResend
-        ? `${cycleId}_${type}_${emailHash}_${Date.now()}`
-        : `${cycleId}_${type}_${emailHash}`;
-
-      try {
-        const delivery = await deliverEmail({
-          to: recipient.email,
-          toName: recipient.name,
-          subject: content.subject,
-          text: content.text,
-          html: content.html,
-        });
-
-        await adminDb.collection('reminderLogs').doc(logId).set({
-          id: logId,
-          clubId,
-          cycleId,
-          type,
-          recipientName: recipient.name,
-          recipientEmail: recipient.email,
-          subject: content.subject,
-          contributorsSummary,
-          deliveryMode: delivery.mode,
-          status: delivery.status,
-          sentAt: new Date().toISOString(),
-        });
-
-        sentCount += 1;
-        results.push({ name: recipient.name, email: recipient.email, status: delivery.status, mode: delivery.mode });
-      } catch (sendErr) {
-        await adminDb.collection('reminderLogs').doc(logId).set({
-          id: logId,
-          clubId,
-          cycleId,
-          type,
-          recipientName: recipient.name,
-          recipientEmail: recipient.email,
-          subject: content.subject,
-          contributorsSummary,
-          deliveryMode: plan.providerMode,
-          status: 'failed',
-          errorMessage: String(sendErr?.message || sendErr).slice(0, 240),
-          sentAt: new Date().toISOString(),
-        });
-        results.push({ name: recipient.name, email: recipient.email, status: 'failed' });
-      }
-    }
-
-    return res.json({
-      type,
-      providerMode: plan.providerMode,
-      sentCount,
-      skippedCount,
-      results,
-    });
-  } catch (err) {
-    console.error('reminders/send error:', err);
-    return res.status(err.status || 500).json({ error: err.message || 'Erro ao enviar lembretes.' });
-  }
-});
-
-app.post('/api/cron/reminders', async (req, res) => {
-  const expected = process.env.CRON_SECRET;
-  if (!expected || req.headers['x-cron-secret'] !== expected) {
-    return res.status(403).json({ error: 'Não autorizado.' });
-  }
-
-  try {
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const activeCyclesSnap = await adminDb.collection('cycles').where('status', '==', 'active').get();
-    const summary = [];
-
-    for (const docSnap of activeCyclesSnap.docs) {
-      const cycle = { id: docSnap.id, ...docSnap.data() };
-      const plan = await computeReminderPlan(cycle.clubId, cycle.id);
-      const appUrl = process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
-
-      if (!cycle.meetingDate) continue;
-      const meetingMs = Date.parse(`${cycle.meetingDate}T12:00:00Z`);
-      const daysBefore = Number(plan.club.deadlineReminderDaysBefore ?? 3);
-      const deadlineDate = new Date(meetingMs - daysBefore * 86400000).toISOString().slice(0, 10);
-      if (deadlineDate !== todayIso) continue;
-
+app.post(
+  '/api/clubs/:clubId/cycles/:cycleId/reminders/send',
+  requireAuth,
+  sendReminderLimiter,
+  async (req, res) => {
+    try {
+      const { clubId, cycleId } = req.params;
       const type = 'deadline';
+      const forceResend = Boolean(req.body?.forceResend);
+
+      const plan = await computeReminderPlan(clubId, cycleId);
+      if (!Array.isArray(plan.club.adminIds) || !plan.club.adminIds.includes(req.user.uid)) {
+        return res.status(403).json({ error: 'Apenas administradores do clube podem disparar lembretes.' });
+      }
+
       const pendingList = plan.deadlinePending;
       const contributorsSummary = plan.deadlineSummary;
-      let dispatched = 0;
+      const appUrl = getAppBaseUrl();
+
+      const results = [];
+      let sentCount = 0;
+      let skippedCount = 0;
 
       for (const recipient of pendingList) {
-        if (!recipient.email || recipient.alreadyNotified) continue;
+        const cleanEmail = String(recipient.email || '').trim().toLowerCase();
+        if (!EMAIL_REGEX.test(cleanEmail)) {
+          skippedCount += 1;
+          results.push({ name: recipient.name, status: 'skipped_no_email' });
+          continue;
+        }
+        if (recipient.alreadyNotified && !forceResend) {
+          skippedCount += 1;
+          results.push({ name: recipient.name, email: cleanEmail, status: 'skipped_duplicate' });
+          continue;
+        }
+
         const content = buildReminderContent({
           club: plan.club,
-          cycle,
+          cycle: plan.cycle,
           recipientName: recipient.name,
-          type,
           contributorsSummary,
           appUrl,
         });
-        const emailHash = crypto.createHash('sha1').update(recipient.email.toLowerCase()).digest('hex').slice(0, 12);
-        const logId = `${cycle.id}_${type}_${emailHash}`;
+
+        const emailHash = crypto.createHash('sha1').update(cleanEmail).digest('hex').slice(0, 12);
+        const logId =
+          forceResend || plan.providerMode === 'preview'
+            ? `${cycleId}_${type}_${emailHash}_${Date.now()}`
+            : `${cycleId}_${type}_${emailHash}`;
+
         try {
           const delivery = await deliverEmail({
-            to: recipient.email,
+            to: cleanEmail,
             toName: recipient.name,
             subject: content.subject,
             text: content.text,
             html: content.html,
           });
+
           await adminDb.collection('reminderLogs').doc(logId).set({
             id: logId,
-            clubId: cycle.clubId,
-            cycleId: cycle.id,
+            clubId,
+            cycleId,
             type,
             recipientName: recipient.name,
-            recipientEmail: recipient.email,
+            recipientEmail: cleanEmail,
             subject: content.subject,
             contributorsSummary,
             deliveryMode: delivery.mode,
             status: delivery.status,
             sentAt: new Date().toISOString(),
           });
-          dispatched += 1;
-        } catch (err) {
-          console.error('Cron email error:', err?.message || err);
+
+          sentCount += 1;
+          results.push({ name: recipient.name, email: cleanEmail, status: delivery.status, mode: delivery.mode });
+        } catch (sendErr) {
+          await adminDb.collection('reminderLogs').doc(logId).set({
+            id: logId,
+            clubId,
+            cycleId,
+            type,
+            recipientName: recipient.name,
+            recipientEmail: cleanEmail,
+            subject: content.subject,
+            contributorsSummary,
+            deliveryMode: plan.providerMode,
+            status: 'failed',
+            errorMessage: String(sendErr?.message || sendErr).slice(0, 240),
+            sentAt: new Date().toISOString(),
+          });
+          results.push({ name: recipient.name, email: cleanEmail, status: 'failed' });
         }
       }
-      summary.push({ clubId: cycle.clubId, cycleId: cycle.id, type, dispatched });
+
+      return res.json({
+        type,
+        providerMode: plan.providerMode,
+        sentCount,
+        skippedCount,
+        results,
+      });
+    } catch (err) {
+      console.error('reminders/send error:', err);
+      return res.status(err.status || 500).json({ error: err.message || 'Erro ao enviar lembretes.' });
+    }
+  }
+);
+
+app.post('/api/cron/reminders', async (req, res) => {
+  const expected = process.env.CRON_SECRET || '';
+  const provided = typeof req.headers['x-cron-secret'] === 'string' ? req.headers['x-cron-secret'] : '';
+  if (!expected || !safeTimingEqual(provided, expected)) {
+    return res.status(403).json({ error: 'Não autorizado.' });
+  }
+
+  try {
+    const todayIso = getTodayIsoSaoPaulo();
+    const activeCyclesSnap = await adminDb.collection('cycles').where('status', '==', 'active').get();
+    const summary = [];
+    const appUrl = getAppBaseUrl();
+
+    for (const docSnap of activeCyclesSnap.docs) {
+      try {
+        const cycle = { id: docSnap.id, ...docSnap.data() };
+        if (!cycle.meetingDate || !/^\d{4}-\d{2}-\d{2}$/.test(cycle.meetingDate)) continue;
+
+        const meetingMs = Date.parse(`${cycle.meetingDate}T12:00:00Z`);
+        if (Number.isNaN(meetingMs)) continue;
+
+        const plan = await computeReminderPlan(cycle.clubId, cycle.id);
+        const daysBefore = Math.max(0, Math.min(14, Number(plan.club.deadlineReminderDaysBefore ?? 3)));
+        const deadlineDate = new Date(meetingMs - daysBefore * 86400000).toISOString().slice(0, 10);
+        if (deadlineDate !== todayIso) continue;
+
+        const type = 'deadline';
+        const pendingList = plan.deadlinePending;
+        const contributorsSummary = plan.deadlineSummary;
+        let dispatched = 0;
+
+        for (const recipient of pendingList) {
+          const cleanEmail = String(recipient.email || '').trim().toLowerCase();
+          if (!EMAIL_REGEX.test(cleanEmail) || recipient.alreadyNotified) continue;
+          const content = buildReminderContent({
+            club: plan.club,
+            cycle,
+            recipientName: recipient.name,
+            contributorsSummary,
+            appUrl,
+          });
+          const emailHash = crypto.createHash('sha1').update(cleanEmail).digest('hex').slice(0, 12);
+          const logId =
+            plan.providerMode === 'preview'
+              ? `${cycle.id}_${type}_${emailHash}_${Date.now()}`
+              : `${cycle.id}_${type}_${emailHash}`;
+          try {
+            const delivery = await deliverEmail({
+              to: cleanEmail,
+              toName: recipient.name,
+              subject: content.subject,
+              text: content.text,
+              html: content.html,
+            });
+            await adminDb.collection('reminderLogs').doc(logId).set({
+              id: logId,
+              clubId: cycle.clubId,
+              cycleId: cycle.id,
+              type,
+              recipientName: recipient.name,
+              recipientEmail: cleanEmail,
+              subject: content.subject,
+              contributorsSummary,
+              deliveryMode: delivery.mode,
+              status: delivery.status,
+              sentAt: new Date().toISOString(),
+            });
+            dispatched += 1;
+          } catch (err) {
+            console.error('Cron email error:', err?.message || err);
+          }
+        }
+        summary.push({ clubId: cycle.clubId, cycleId: cycle.id, type, dispatched });
+      } catch (cycleErr) {
+        console.error(`Cron cycle ${docSnap.id} error:`, cycleErr?.message || cycleErr);
+      }
     }
 
     return res.json({ date: todayIso, summary });
@@ -994,10 +1163,14 @@ app.post('/api/cron/reminders', async (req, res) => {
   }
 });
 
+// Return JSON 404 for unknown /api/* endpoints instead of Express default HTML
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Endpoint não encontrado.' });
+});
+
 const distDir = path.join(__dirname, 'dist');
 app.use(express.static(distDir));
-app.get('*', (req, res, next) => {
-  if (req.path.startsWith('/api/')) return next();
+app.get('*', (_req, res) => {
   const indexPath = path.join(distDir, 'index.html');
   if (fs.existsSync(indexPath)) {
     return res.sendFile(indexPath);

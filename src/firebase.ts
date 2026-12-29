@@ -30,6 +30,36 @@ export interface FirestoreErrorInfo {
   };
 }
 
+function getFriendlyFirestoreMessage(error: unknown, operationType: OperationType): string {
+  const code = (error as { code?: string })?.code || '';
+  if (code === 'permission-denied') {
+    return 'Você não tem permissão para realizar esta ação.';
+  }
+  if (code === 'unavailable' || code === 'deadline-exceeded') {
+    return 'Conexão instável com o servidor. Verifique sua internet e tente novamente.';
+  }
+  if (code === 'not-found') {
+    return 'Registro não encontrado ou já foi removido.';
+  }
+  if (operationType === OperationType.DELETE) {
+    return 'Não foi possível concluir a exclusão agora. Tente novamente.';
+  }
+  return 'Não foi possível concluir a operação agora. Tente novamente.';
+}
+
+export function logSnapshotError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null
+): void {
+  const code = (error as { code?: string })?.code || '';
+  // Transient permission-denied happens cleanly when leaving a club or changing roles
+  if (code === 'permission-denied') {
+    return;
+  }
+  console.warn(`Firestore listener (${operationType} ${path || ''}):`, error);
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -50,8 +80,8 @@ export function handleFirestoreError(
         u?.providerData?.map((p) => ({ providerId: p.providerId, email: p.email })) || [],
     },
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo);
+  throw new Error(getFriendlyFirestoreMessage(error, operationType));
 }
 
 export function isEmbeddedPreview(): boolean {

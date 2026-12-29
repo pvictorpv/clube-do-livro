@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Award, BookOpen, Quote, Star } from 'lucide-react';
 import { formatDateBr } from '../constants/defaultFields';
 import type { ClubField, MemberEntry, QuoteItem, ReadingCycle } from '../types';
@@ -21,12 +21,17 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
   onInspectCycle,
 }) => {
   const currentYear = String(new Date().getFullYear());
+  const [showAllQuotes, setShowAllQuotes] = useState(false);
 
   const stats = useMemo(() => {
     const unlockedCycleIds = new Set<string>();
     for (const c of cycles) {
       const myFinal = entries.some(
-        (e) => e.cycleId === c.id && e.userId === currentUserId && e.hasFinalSubmission
+        (e) =>
+          e.cycleId === c.id &&
+          e.userId === currentUserId &&
+          e.hasFinalSubmission &&
+          Number(e.rating) > 0
       );
       if (!spoilerLock || c.status === 'completed' || myFinal) {
         unlockedCycleIds.add(c.id);
@@ -34,10 +39,12 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
     }
 
     const cycleSummaries = cycles.map((cycle) => {
-      const finals = entries.filter((e) => e.cycleId === cycle.id && e.hasFinalSubmission);
+      const finals = entries.filter(
+        (e) => e.cycleId === cycle.id && e.hasFinalSubmission && Number(e.rating) > 0
+      );
       const avg =
         finals.length > 0
-          ? finals.reduce((acc, e) => acc + (Number(e.rating) || 0), 0) / finals.length
+          ? finals.reduce((acc, e) => acc + Number(e.rating), 0) / finals.length
           : 0;
       const unlocked = unlockedCycleIds.has(cycle.id);
       return { cycle, finals, avg, unlocked };
@@ -45,12 +52,13 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
 
     const booksThisYear = cycles.filter((c) => c.monthKey.startsWith(currentYear)).length;
     const allUnlockedFinals = entries.filter(
-      (e) => e.hasFinalSubmission && e.rating > 0 && unlockedCycleIds.has(e.cycleId)
+      (e) => e.hasFinalSubmission && Number(e.rating) > 0 && unlockedCycleIds.has(e.cycleId)
     );
     const overallAvg =
       allUnlockedFinals.length > 0
         ? (
-            allUnlockedFinals.reduce((acc, e) => acc + e.rating, 0) / allUnlockedFinals.length
+            allUnlockedFinals.reduce((acc, e) => acc + Number(e.rating), 0) /
+            allUnlockedFinals.length
           ).toFixed(1)
         : '—';
 
@@ -96,9 +104,11 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
       totalQuotes: collectedQuotes.length,
       ranking,
       cycleSummaries,
-      collectedQuotes: collectedQuotes.slice(0, 12),
+      allQuotes: collectedQuotes,
     };
   }, [cycles, entries, fields, currentUserId, spoilerLock, currentYear]);
+
+  const visibleQuotes = showAllQuotes ? stats.allQuotes : stats.allQuotes.slice(0, 12);
 
   return (
     <div>
@@ -141,21 +151,12 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
                 <button
                   key={item.cycle.id}
                   type="button"
-                  className="ledger-row"
-                  style={{
-                    background: 'transparent',
-                    borderLeft: 'none',
-                    borderRight: 'none',
-                    borderTop: 'none',
-                    width: '100%',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                  }}
+                  className="ledger-row ledger-row-btn"
                   onClick={() => onInspectCycle(item.cycle.id)}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                     <span className="ledger-index">#{idx + 1}</span>
-                    <div>
+                    <div style={{ minWidth: 0 }}>
                       <strong style={{ display: 'block', color: 'var(--ink)' }}>
                         {item.cycle.bookTitle}
                       </strong>
@@ -193,74 +194,102 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
             </div>
           ) : (
             <div className="archive-grid">
-              {stats.cycleSummaries.map(({ cycle, finals, avg, unlocked }) => (
-                <button
-                  key={cycle.id}
-                  type="button"
-                  className="archive-book-card"
-                  onClick={() => onInspectCycle(cycle.id)}
-                >
-                  <div className="archive-mini-cover">
-                    {cycle.bookCoverUrl ? (
-                      <img src={cycle.bookCoverUrl} alt="" className="book-cover-img" />
-                    ) : (
-                      <div
-                        className="book-cover-cloth"
-                        style={{ padding: 6, fontSize: '0.68rem' }}
-                      >
-                        <span className="serif">{cycle.bookTitle.slice(0, 28)}</span>
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <span className="eyebrow" style={{ marginBottom: 2 }}>
-                      {cycle.monthLabel}
-                    </span>
-                    <strong
-                      className="serif"
-                      style={{
-                        display: 'block',
-                        fontSize: '1.08rem',
-                        color: 'var(--ink)',
-                        lineHeight: 1.25,
-                      }}
-                    >
-                      {cycle.bookTitle}
-                    </strong>
-                    <span className="muted" style={{ fontSize: '0.8rem', display: 'block', marginTop: 2 }}>
-                      {cycle.bookAuthor}
-                    </span>
-                    <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                      {unlocked && finals.length > 0 ? (
-                        <span className="badge badge-gold">
-                          <Star size={11} fill="currentColor" /> {avg.toFixed(1)}
-                        </span>
+              {stats.cycleSummaries.map(({ cycle, finals, avg, unlocked }) => {
+                const shortCoverTitle =
+                  cycle.bookTitle.length > 28
+                    ? `${cycle.bookTitle.slice(0, 27)}…`
+                    : cycle.bookTitle;
+                return (
+                  <button
+                    key={cycle.id}
+                    type="button"
+                    className="archive-book-card"
+                    onClick={() => onInspectCycle(cycle.id)}
+                  >
+                    <div className="archive-mini-cover">
+                      {cycle.bookCoverUrl ? (
+                        <img src={cycle.bookCoverUrl} alt="" className="book-cover-img" />
                       ) : (
-                        <span className="badge">Reunião {formatDateBr(cycle.meetingDate)}</span>
+                        <div
+                          className="book-cover-cloth"
+                          style={{ padding: 6, fontSize: '0.68rem' }}
+                        >
+                          <span className="serif">{shortCoverTitle}</span>
+                        </div>
                       )}
-                      <span className="badge">{cycle.chooserName}</span>
                     </div>
-                  </div>
-                </button>
-              ))}
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <span className="eyebrow" style={{ marginBottom: 2 }}>
+                        {cycle.monthLabel}
+                      </span>
+                      <strong
+                        className="serif"
+                        style={{
+                          display: 'block',
+                          fontSize: '1.08rem',
+                          color: 'var(--ink)',
+                          lineHeight: 1.25,
+                        }}
+                      >
+                        {cycle.bookTitle}
+                      </strong>
+                      <span className="muted" style={{ fontSize: '0.8rem', display: 'block', marginTop: 2 }}>
+                        {cycle.bookAuthor}
+                      </span>
+                      <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                        {unlocked && finals.length > 0 ? (
+                          <span className="badge badge-gold">
+                            <Star size={11} fill="currentColor" /> {avg.toFixed(1)}
+                          </span>
+                        ) : (
+                          <span className="badge">Reunião {formatDateBr(cycle.meetingDate)}</span>
+                        )}
+                        <span className="badge">{cycle.chooserName}</span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </section>
 
-        {stats.collectedQuotes.length > 0 && (
+        {visibleQuotes.length > 0 && (
           <section>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
-              <Quote size={18} color="var(--accent)" />
-              <h2 style={{ fontSize: '1.35rem' }}>Caderno de passagens marcantes</h2>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Quote size={18} color="var(--accent)" />
+                <h2 style={{ fontSize: '1.35rem' }}>Caderno de passagens marcantes</h2>
+              </div>
+              {stats.allQuotes.length > 12 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowAllQuotes((prev) => !prev)}
+                >
+                  {showAllQuotes
+                    ? 'Mostrar menos'
+                    : `Ver todas (${stats.allQuotes.length})`}
+                </button>
+              )}
             </div>
             <div className="reviews-grid">
-              {stats.collectedQuotes.map((q, idx) => (
+              {visibleQuotes.map((q, idx) => (
                 <div className="card" style={{ padding: 18 }} key={idx}>
                   <blockquote className="literary-quote" style={{ marginTop: 0 }}>
                     <p>“{q.text}”</p>
                     <cite>
-                      {q.bookTitle} ({q.bookAuthor})
-                      {q.page ? ` • ${q.page}` : ''} — escolhida por {q.memberName}
+                      — {q.memberName}, em {q.bookTitle}
+                      {q.page ? ` (${q.page})` : ''}
                     </cite>
                   </blockquote>
                 </div>

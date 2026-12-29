@@ -11,8 +11,8 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import { createDefaultClubFields, generateInviteCode } from '../constants/defaultFields';
+import { auth, db, handleFirestoreError, logSnapshotError, OperationType } from '../firebase';
+import { createDefaultClubFields, EMAIL_REGEX, generateInviteCode } from '../constants/defaultFields';
 import type {
   AccentTheme,
   BookSearchResult,
@@ -22,7 +22,6 @@ import type {
   FieldValue,
   MemberEntry,
   ReadingCycle,
-  ReminderLog,
   ReminderPreviewResponse,
   UserProfile,
 } from '../types';
@@ -87,6 +86,42 @@ export async function updateUserProfile(
   }
 }
 
+export async function syncUserProfileAcrossClubs(
+  uid: string,
+  clubs: Club[],
+  updates: { displayName: string; reminderEmail: string; remindersEnabled: boolean }
+): Promise<void> {
+  if (clubs.length === 0) return;
+  const now = new Date().toISOString();
+  const cleanName = updates.displayName.trim().slice(0, 80);
+  const cleanEmail = updates.reminderEmail.trim().toLowerCase().slice(0, 160);
+  try {
+    const batch = writeBatch(db);
+    for (const club of clubs) {
+      const membershipId = `${club.id}_${uid}`;
+      batch.update(doc(db, 'clubMembers', membershipId), {
+        name: cleanName,
+        remindersEnabled: updates.remindersEnabled,
+        updatedAt: now,
+      });
+      batch.set(
+        doc(db, 'clubMemberContacts', membershipId),
+        {
+          id: membershipId,
+          clubId: club.id,
+          userId: uid,
+          email: cleanEmail,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'clubMembers');
+  }
+}
+
 export function subscribeUserProfile(
   uid: string,
   onChange: (profile: UserProfile | null) => void
@@ -95,7 +130,7 @@ export function subscribeUserProfile(
   return onSnapshot(
     ref,
     (snap) => onChange(snap.exists() ? (snap.data() as UserProfile) : null),
-    (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+    (err) => logSnapshotError(err, OperationType.GET, `users/${uid}`)
   );
 }
 
@@ -112,7 +147,7 @@ export function subscribeUserClubs(
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
       onChange(list);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'clubs')
+    (err) => logSnapshotError(err, OperationType.LIST, 'clubs')
   );
 }
 
@@ -134,7 +169,7 @@ export function subscribeClubData(
         const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ClubMember, 'id'>) }));
         callbacks.onMembers(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'clubMembers')
+      (err) => logSnapshotError(err, OperationType.LIST, 'clubMembers')
     )
   );
 
@@ -147,7 +182,7 @@ export function subscribeClubData(
           .sort((a, b) => a.order - b.order);
         callbacks.onFields(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'clubFields')
+      (err) => logSnapshotError(err, OperationType.LIST, 'clubFields')
     )
   );
 
@@ -160,7 +195,7 @@ export function subscribeClubData(
           .sort((a, b) => b.monthKey.localeCompare(a.monthKey));
         callbacks.onCycles(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'cycles')
+      (err) => logSnapshotError(err, OperationType.LIST, 'cycles')
     )
   );
 
@@ -171,7 +206,7 @@ export function subscribeClubData(
         const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MemberEntry, 'id'>) }));
         callbacks.onEntries(list);
       },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'entries')
+      (err) => logSnapshotError(err, OperationType.LIST, 'entries')
     )
   );
 
@@ -194,7 +229,27 @@ export function subscribeClubContacts(
       }
       onContacts(map);
     },
-    (err) => handleFirestoreError(err, OperationType.LIST, 'clubMemberContacts')
+    (err) => logSnapshotError(err, OperationType.LIST, 'clubMemberContacts')
+  );
+}
+
+export function subscribeOwnClubContact(
+  clubId: string,
+  uid: string,
+  onContact: (contacts: Record<string, { email: string; phone?: string }>) => void
+): Unsubscribe {
+  const membershipId = `${clubId}_${uid}`;
+  return onSnapshot(
+    doc(db, 'clubMemberContacts', membershipId),
+    (snap) => {
+      if (!snap.exists()) {
+        onContact({});
+        return;
+      }
+      const data = snap.data() as { email?: string; phone?: string };
+      onContact({ [membershipId]: { email: data.email || '', phone: data.phone || '' } });
+    },
+    (err) => logSnapshotError(err, OperationType.GET, `clubMemberContacts/${membershipId}`)
   );
 }
 
@@ -300,15 +355,26 @@ export async function updateClubSettings(
 
 export async function inviteClubMember(
   club: Club,
-  input: { name: string; email: string }
+  input: { name: string; email: string },
+  existingMembers: ClubMember[] = []
 ): Promise<void> {
   const cleanEmail = input.email.trim().toLowerCase();
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    throw new Error('Informe um e-mail válido para convidar.');
+  }
+  const alreadyExists = existingMembers.some(
+    (m) => (m.email || '').trim().toLowerCase() === cleanEmail
+  );
+  if (alreadyExists) {
+    throw new Error('Já existe um membro ou convite pendente com este e-mail neste clube.');
+  }
+
   const memberRef = doc(collection(db, 'clubMembers'));
   const now = new Date().toISOString();
   const newMember: ClubMember = {
     id: memberRef.id,
     clubId: club.id,
-    name: input.name.trim(),
+    name: input.name.trim().slice(0, 80),
     role: 'member',
     status: 'invited',
     remindersEnabled: true,
@@ -318,7 +384,7 @@ export async function inviteClubMember(
   const newContact = {
     id: memberRef.id,
     clubId: club.id,
-    email: cleanEmail,
+    email: cleanEmail.slice(0, 160),
     phone: '',
     updatedAt: now,
   };
@@ -416,6 +482,9 @@ export async function saveClubField(field: ClubField): Promise<void> {
 }
 
 export async function deleteOrArchiveClubField(field: ClubField, permanent = false): Promise<void> {
+  if (field.isCore) {
+    throw new Error('Campos essenciais do clube não podem ser arquivados ou removidos.');
+  }
   try {
     if (permanent) {
       await deleteDoc(doc(db, 'clubFields', field.id));
@@ -437,19 +506,29 @@ export async function saveReadingCycle(
 ): Promise<string> {
   const ref = existingId ? doc(db, 'cycles', existingId) : doc(collection(db, 'cycles'));
   const now = new Date().toISOString();
+  const sanitizedCycle: Omit<ReadingCycle, 'id' | 'createdAt' | 'updatedAt'> = {
+    ...cycle,
+    bookTitle: cycle.bookTitle.trim().slice(0, 160),
+    bookAuthor: cycle.bookAuthor.trim().slice(0, 120),
+    bookCoverUrl: (cycle.bookCoverUrl || '').trim().slice(0, 600),
+    bookSynopsis: (cycle.bookSynopsis || '').trim().slice(0, 2000),
+    bookPublishedYear: (cycle.bookPublishedYear || '').trim().slice(0, 16),
+    chooserName: (cycle.chooserName || 'Clube').trim().slice(0, 80),
+  };
+
   try {
     const batch = writeBatch(db);
-    if (cycle.status === 'active' && previousActiveCycleId && previousActiveCycleId !== ref.id) {
+    if (sanitizedCycle.status === 'active' && previousActiveCycleId && previousActiveCycleId !== ref.id) {
       batch.update(doc(db, 'cycles', previousActiveCycleId), {
         status: 'completed',
         updatedAt: now,
       });
     }
     if (existingId) {
-      batch.update(ref, { ...cycle, updatedAt: now });
+      batch.update(ref, { ...sanitizedCycle, updatedAt: now });
     } else {
       batch.set(ref, {
-        ...cycle,
+        ...sanitizedCycle,
         id: ref.id,
         createdAt: now,
         updatedAt: now,
@@ -476,19 +555,15 @@ export async function updateCycleStatus(
   }
 }
 
-export async function deleteReadingCycle(
-  cycleId: string,
-  cycleEntryIds: string[]
-): Promise<void> {
-  try {
-    const batch = writeBatch(db);
-    for (const entryId of cycleEntryIds) {
-      batch.delete(doc(db, 'entries', entryId));
-    }
-    batch.delete(doc(db, 'cycles', cycleId));
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `cycles/${cycleId}`);
+export async function deleteReadingCycle(clubId: string, cycleId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clubs/${clubId}/cycles/${cycleId}`, {
+    method: 'DELETE',
+    headers,
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível excluir o livro do mês.');
   }
 }
 
@@ -498,7 +573,6 @@ export async function saveMemberEntry(input: {
   userId: string;
   memberName: string;
   values: Record<string, FieldValue>;
-  stage: 'mid_period' | 'final_review';
   existing?: MemberEntry | null;
 }): Promise<void> {
   const entryId = `${input.cycleId}_${input.userId}`;
@@ -517,17 +591,13 @@ export async function saveMemberEntry(input: {
     clubId: input.clubId,
     cycleId: input.cycleId,
     userId: input.userId,
-    memberName: input.memberName,
+    memberName: input.memberName.trim().slice(0, 80),
     rating: Number.isFinite(numericRating) ? numericRating : 0,
     values: mergedValues,
-    hasMidPeriodSubmission:
-      input.stage === 'mid_period' ? true : Boolean(input.existing?.hasMidPeriodSubmission),
-    hasFinalSubmission:
-      input.stage === 'final_review' ? true : Boolean(input.existing?.hasFinalSubmission),
-    midPeriodSubmittedAt:
-      input.stage === 'mid_period' ? now : input.existing?.midPeriodSubmittedAt || '',
-    finalSubmittedAt:
-      input.stage === 'final_review' ? now : input.existing?.finalSubmittedAt || '',
+    hasMidPeriodSubmission: false,
+    hasFinalSubmission: true,
+    midPeriodSubmittedAt: input.existing?.midPeriodSubmittedAt || '',
+    finalSubmittedAt: now,
     updatedAt: now,
   };
 
@@ -542,7 +612,6 @@ export async function joinClubByCode(payload: {
   inviteCode: string;
   displayName: string;
   reminderEmail: string;
-  phone?: string;
 }): Promise<{ clubId: string; clubName: string; alreadyMember: boolean }> {
   const headers = await getAuthHeaders();
   const res = await fetch('/api/clubs/join', {
@@ -591,7 +660,6 @@ export async function fetchReminderPreview(
 export async function sendCycleReminders(
   clubId: string,
   cycleId: string,
-  type: 'mid_period' | 'deadline',
   forceResend = false
 ): Promise<{
   sentCount: number;
@@ -602,7 +670,7 @@ export async function sendCycleReminders(
   const res = await fetch(`/api/clubs/${clubId}/cycles/${cycleId}/reminders/send`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ type, forceResend }),
+    body: JSON.stringify({ type: 'deadline', forceResend }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Erro ao disparar lembretes.');

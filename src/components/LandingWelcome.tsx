@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BookMarked, ExternalLink, KeyRound, Mail, PlusCircle } from 'lucide-react';
-import { ACCENT_THEMES } from '../constants/defaultFields';
+import { ACCENT_THEMES, EMAIL_REGEX } from '../constants/defaultFields';
 import type { AccentTheme, UserProfile } from '../types';
 
 interface LandingWelcomeProps {
+  theme: 'light' | 'dark';
   isSignedIn: boolean;
   userProfile: UserProfile | null;
   authNotice: string | null;
@@ -26,6 +27,7 @@ interface LandingWelcomeProps {
 }
 
 export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
+  theme,
   isSignedIn,
   userProfile,
   authNotice,
@@ -51,16 +53,47 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
   );
 
   const [busyMode, setBusyMode] = useState<'create' | 'join' | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [createInvalidField, setCreateInvalidField] = useState<'name' | 'email' | null>(null);
+  const [joinError, setJoinError] = useState<string | null>(null);
+  const [joinInvalidField, setJoinInvalidField] = useState<'code' | 'email' | null>(null);
+
+  // Sync profile fields once userProfile loads asynchronously
+  useEffect(() => {
+    if (!userProfile) return;
+    const defaultEmail = userProfile.reminderEmail || userProfile.email || '';
+    setCreatorName((prev) => prev || userProfile.displayName || '');
+    setCreatorEmail((prev) => prev || defaultEmail);
+    setJoinName((prev) => prev || userProfile.displayName || '');
+    setJoinEmail((prev) => prev || defaultEmail);
+  }, [userProfile]);
+
+  useEffect(() => {
+    if (!isModal || !onCloseModal) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') onCloseModal?.();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModal, onCloseModal]);
 
   async function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setCreateError(null);
+    setCreateInvalidField(null);
+
     if (!clubName.trim()) {
-      setError('Dê um nome ao seu clube do livro.');
+      setCreateError('Dê um nome ao seu clube do livro.');
+      setCreateInvalidField('name');
       return;
     }
+    if (creatorEmail.trim() && !EMAIL_REGEX.test(creatorEmail.trim())) {
+      setCreateError('Informe um e-mail válido (ex.: nome@email.com) ou deixe em branco.');
+      setCreateInvalidField('email');
+      return;
+    }
+
     setBusyMode('create');
-    setError(null);
     try {
       await onCreateClub({
         name: clubName.trim(),
@@ -71,7 +104,7 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
       });
       onCloseModal?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível criar o clube.');
+      setCreateError(err instanceof Error ? err.message : 'Não foi possível criar o clube.');
     } finally {
       setBusyMode(null);
     }
@@ -79,21 +112,31 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
 
   async function handleJoinSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!inviteCode.trim()) {
-      setError('Informe o código de convite do clube.');
+    setJoinError(null);
+    setJoinInvalidField(null);
+
+    const cleanCode = inviteCode.trim().toUpperCase();
+    if (cleanCode.length < 4) {
+      setJoinError('Informe o código de convite do clube (ex.: FAMI-4821).');
+      setJoinInvalidField('code');
       return;
     }
+    if (joinEmail.trim() && !EMAIL_REGEX.test(joinEmail.trim())) {
+      setJoinError('Informe um e-mail válido (ex.: nome@email.com) ou deixe em branco.');
+      setJoinInvalidField('email');
+      return;
+    }
+
     setBusyMode('join');
-    setError(null);
     try {
       await onJoinClub({
-        inviteCode: inviteCode.trim().toUpperCase(),
+        inviteCode: cleanCode,
         displayName: joinName.trim(),
         reminderEmail: joinEmail.trim(),
       });
       onCloseModal?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível entrar no clube.');
+      setJoinError(err instanceof Error ? err.message : 'Não foi possível entrar no clube.');
     } finally {
       setBusyMode(null);
     }
@@ -113,7 +156,11 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
       )}
 
       {authNotice && (
-        <div className="alert alert-info" style={{ marginBottom: 16, textAlign: 'left' }}>
+        <div
+          className="alert alert-info"
+          role="status"
+          style={{ marginBottom: 16, textAlign: 'left' }}
+        >
           <div>
             <div>{authNotice}</div>
             {showOpenInBrowserLink && (
@@ -132,14 +179,8 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
         </div>
       )}
 
-      {error && (
-        <div className="alert alert-error" style={{ marginBottom: 16, textAlign: 'left' }}>
-          {error}
-        </div>
-      )}
-
       <div className="welcome-cards">
-        <section className="card">
+        <section className="card welcome-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <PlusCircle size={18} color="var(--accent)" />
             <h2 style={{ fontSize: '1.3rem' }}>Criar um novo clube</h2>
@@ -149,7 +190,13 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
             pode personalizar campos, membros e rodízio.
           </p>
 
-          <form className="form-stack" onSubmit={handleCreateSubmit}>
+          <form className="form-stack welcome-card-form" onSubmit={handleCreateSubmit} noValidate>
+            {createError && (
+              <div className="alert alert-error" role="alert" style={{ textAlign: 'left' }}>
+                {createError}
+              </div>
+            )}
+
             <div className="field-group">
               <label className="field-label" htmlFor="create-club-name">
                 <span>Nome do clube</span>
@@ -160,9 +207,15 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
                 className="input"
                 placeholder="Ex.: Clube da Família Silva"
                 value={clubName}
-                onChange={(e) => setClubName(e.target.value)}
+                onChange={(e) => {
+                  setClubName(e.target.value);
+                  if (createInvalidField === 'name') {
+                    setCreateInvalidField(null);
+                    setCreateError(null);
+                  }
+                }}
+                aria-invalid={createInvalidField === 'name'}
                 maxLength={80}
-                required
               />
             </div>
 
@@ -173,7 +226,7 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
               <input
                 id="create-club-desc"
                 className="input"
-                placeholder="Ex.: Um livro por mês, um café e boas conversas."
+                placeholder="Ex.: Um livro por mês e boas conversas"
                 value={clubDesc}
                 onChange={(e) => setClubDesc(e.target.value)}
                 maxLength={240}
@@ -193,13 +246,34 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
                   >
                     <span
                       className="swatch-dot"
-                      style={{ background: ACCENT_THEMES[key].swatchLight }}
+                      style={{
+                        background:
+                          theme === 'dark'
+                            ? ACCENT_THEMES[key].swatchDark
+                            : ACCENT_THEMES[key].swatchLight,
+                      }}
                     />
-                    <span>{ACCENT_THEMES[key].label.split(' ')[1]}</span>
+                    <span>{ACCENT_THEMES[key].shortLabel}</span>
                   </button>
                 ))}
               </div>
             </div>
+
+            {!isSignedIn && (
+              <div className="field-group">
+                <label className="field-label" htmlFor="create-club-username">
+                  Como prefere ser chamado(a) (opcional)
+                </label>
+                <input
+                  id="create-club-username"
+                  className="input"
+                  placeholder="Opcional (padrão: conta Google)"
+                  value={creatorName}
+                  onChange={(e) => setCreatorName(e.target.value)}
+                  maxLength={80}
+                />
+              </div>
+            )}
 
             <div className="field-group">
               <label className="field-label" htmlFor="create-club-email">
@@ -209,33 +283,27 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
                 id="create-club-email"
                 type="email"
                 className="input"
-                placeholder="Usa o e-mail da sua conta Google se ficar vazio"
+                placeholder="Opcional (padrão: conta Google)"
                 value={creatorEmail}
-                onChange={(e) => setCreatorEmail(e.target.value)}
+                onChange={(e) => {
+                  setCreatorEmail(e.target.value);
+                  if (createInvalidField === 'email') {
+                    setCreateInvalidField(null);
+                    setCreateError(null);
+                  }
+                }}
+                aria-invalid={createInvalidField === 'email'}
                 maxLength={160}
               />
+              <p className="field-helper">
+                Usado para avisar perto do dia da reunião caso ainda falte sua avaliação.
+              </p>
             </div>
-
-            {!isSignedIn && (
-              <div className="field-group">
-                <label className="field-label" htmlFor="create-club-username">
-                  Seu nome no clube (opcional)
-                </label>
-                <input
-                  id="create-club-username"
-                  className="input"
-                  placeholder="Usa o nome da sua conta Google se vazio"
-                  value={creatorName}
-                  onChange={(e) => setCreatorName(e.target.value)}
-                  maxLength={80}
-                />
-              </div>
-            )}
 
             <button
               type="submit"
               id="create-club-submit"
-              className="btn btn-primary"
+              className="btn btn-primary welcome-card-cta"
               disabled={busyMode !== null}
             >
               <BookMarked size={16} />
@@ -250,7 +318,7 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
           </form>
         </section>
 
-        <section className="card">
+        <section className="card welcome-card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <KeyRound size={18} color="var(--accent)" />
             <h2 style={{ fontSize: '1.3rem' }}>Entrar com código</h2>
@@ -260,7 +328,13 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
             receber os lembretes de leitura.
           </p>
 
-          <form className="form-stack" onSubmit={handleJoinSubmit}>
+          <form className="form-stack welcome-card-form" onSubmit={handleJoinSubmit} noValidate>
+            {joinError && (
+              <div className="alert alert-error" role="alert" style={{ textAlign: 'left' }}>
+                {joinError}
+              </div>
+            )}
+
             <div className="field-group">
               <label className="field-label" htmlFor="join-club-code">
                 <span>Código de convite do clube</span>
@@ -271,9 +345,15 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
                 className="input mono"
                 placeholder="Ex.: FAMI-4821"
                 value={inviteCode}
-                onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  setInviteCode(e.target.value.toUpperCase());
+                  if (joinInvalidField === 'code') {
+                    setJoinInvalidField(null);
+                    setJoinError(null);
+                  }
+                }}
+                aria-invalid={joinInvalidField === 'code'}
                 maxLength={24}
-                required
               />
             </div>
 
@@ -284,7 +364,7 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
               <input
                 id="join-club-name"
                 className="input"
-                placeholder="Usa o nome da conta Google se ficar vazio"
+                placeholder="Opcional (padrão: conta Google)"
                 value={joinName}
                 onChange={(e) => setJoinName(e.target.value)}
                 maxLength={80}
@@ -299,9 +379,16 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
                 id="join-club-email"
                 type="email"
                 className="input"
-                placeholder="Usa o e-mail da conta Google se ficar vazio"
+                placeholder="Opcional (padrão: conta Google)"
                 value={joinEmail}
-                onChange={(e) => setJoinEmail(e.target.value)}
+                onChange={(e) => {
+                  setJoinEmail(e.target.value);
+                  if (joinInvalidField === 'email') {
+                    setJoinInvalidField(null);
+                    setJoinError(null);
+                  }
+                }}
+                aria-invalid={joinInvalidField === 'email'}
                 maxLength={160}
               />
               <p className="field-helper">
@@ -312,7 +399,7 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
             <button
               type="submit"
               id="join-club-submit"
-              className="btn btn-secondary"
+              className="btn btn-secondary welcome-card-cta"
               disabled={busyMode !== null}
             >
               <span>
@@ -357,7 +444,15 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
 
   if (isModal) {
     return (
-      <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Criar ou entrar em um clube">
+      <div
+        className="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Criar ou entrar em um clube"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onCloseModal?.();
+        }}
+      >
         <div className="modal-panel" style={{ maxWidth: 820 }}>
           <div className="modal-header">
             <div>

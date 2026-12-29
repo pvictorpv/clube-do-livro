@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Crown, Users } from 'lucide-react';
 import type { Club, ClubMember } from '../types';
 
@@ -17,6 +17,9 @@ export const RotationView: React.FC<RotationViewProps> = ({
   onReorderRotation,
   onOpenMembers,
 }) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const orderedMembers = useMemo(() => {
     const byKey = new Map<string, ClubMember>();
     for (const m of members) {
@@ -46,16 +49,33 @@ export const RotationView: React.FC<RotationViewProps> = ({
 
   async function moveMember(index: number, delta: -1 | 1) {
     const target = index + delta;
-    if (target < 0 || target >= orderedMembers.length) return;
-    const keys = orderedMembers.map((m) => m.userId || m.id);
-    const [moved] = keys.splice(index, 1);
-    keys.splice(target, 0, moved);
-    await onReorderRotation(keys, currentIdx);
+    if (target < 0 || target >= orderedMembers.length || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const keys = orderedMembers.map((m) => m.userId || m.id);
+      const [moved] = keys.splice(index, 1);
+      keys.splice(target, 0, moved);
+      await onReorderRotation(keys, currentIdx);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível reordenar a fila agora.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function setCurrentTurn(index: number) {
-    const keys = orderedMembers.map((m) => m.userId || m.id);
-    await onReorderRotation(keys, index);
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const keys = orderedMembers.map((m) => m.userId || m.id);
+      await onReorderRotation(keys, index);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível definir a vez agora.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -70,6 +90,12 @@ export const RotationView: React.FC<RotationViewProps> = ({
           <span>Consultar membros</span>
         </button>
       </div>
+
+      {error && (
+        <div className="alert alert-error" role="alert" style={{ marginBottom: 16 }}>
+          {error}
+        </div>
+      )}
 
       <section>
         <div style={{ marginBottom: 14 }}>
@@ -109,6 +135,7 @@ export const RotationView: React.FC<RotationViewProps> = ({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
+                        disabled={busy}
                         onClick={() => setCurrentTurn(index)}
                         title="Definir como próximo a escolher"
                       >
@@ -118,7 +145,7 @@ export const RotationView: React.FC<RotationViewProps> = ({
                     <button
                       type="button"
                       className="icon-btn"
-                      disabled={index === 0}
+                      disabled={busy || index === 0}
                       onClick={() => moveMember(index, -1)}
                       aria-label={`Subir ${member.name} na fila`}
                     >
@@ -127,7 +154,7 @@ export const RotationView: React.FC<RotationViewProps> = ({
                     <button
                       type="button"
                       className="icon-btn"
-                      disabled={index === orderedMembers.length - 1}
+                      disabled={busy || index === orderedMembers.length - 1}
                       onClick={() => moveMember(index, 1)}
                       aria-label={`Descer ${member.name} na fila`}
                     >

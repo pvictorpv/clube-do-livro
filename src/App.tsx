@@ -22,8 +22,10 @@ import {
   saveReadingCycle,
   subscribeClubContacts,
   subscribeClubData,
+  subscribeOwnClubContact,
   subscribeUserClubs,
   subscribeUserProfile,
+  syncUserProfileAcrossClubs,
   updateClubMember,
   updateClubSettings,
   updateCycleStatus,
@@ -184,13 +186,23 @@ export function App() {
     return () => unsub();
   }, [authUser, activeClub?.id]);
 
-  // Admin-only subscription to private member contact info (email/phone)
+  // Guard admin-only tabs if user loses admin role or switches to a non-admin club
   useEffect(() => {
-    if (!authUser || !activeClub?.id || !isAdmin) {
+    if (!isAdmin && (activeTab === 'reminders' || activeTab === 'settings')) {
+      setActiveTab('book');
+    }
+  }, [isAdmin, activeTab]);
+
+  // Admin gets all club contacts; regular members see only their own contact
+  useEffect(() => {
+    if (!authUser || !activeClub?.id) {
       setMemberContacts({});
       return;
     }
-    return subscribeClubContacts(activeClub.id, setMemberContacts);
+    if (isAdmin) {
+      return subscribeClubContacts(activeClub.id, setMemberContacts);
+    }
+    return subscribeOwnClubContact(activeClub.id, authUser.uid, setMemberContacts);
   }, [authUser, activeClub?.id, isAdmin]);
 
   const members = useMemo(
@@ -319,13 +331,7 @@ export function App() {
   }) {
     if (!authUser) return;
     await updateUserProfile(authUser.uid, updates);
-    if (activeClub && currentMember) {
-      await updateClubMember(activeClub, currentMember, {
-        name: updates.displayName,
-        email: updates.reminderEmail,
-        remindersEnabled: updates.remindersEnabled,
-      });
-    }
+    await syncUserProfileAcrossClubs(authUser.uid, clubs, updates);
   }
 
   async function handleSaveCycle(
@@ -344,10 +350,7 @@ export function App() {
     }
   }
 
-  async function handleSaveEntry(payload: {
-    values: Record<string, FieldValue>;
-    stage: 'mid_period' | 'final_review';
-  }) {
+  async function handleSaveEntry(payload: { values: Record<string, FieldValue> }) {
     if (!authUser || !activeClub || !currentCycle) return;
     const existing = entries.find(
       (e) => e.cycleId === currentCycle.id && e.userId === authUser.uid
@@ -359,7 +362,6 @@ export function App() {
       memberName:
         currentMember?.name || userProfile?.displayName || authUser.displayName || 'Leitor(a)',
       values: payload.values,
-      stage: payload.stage,
       existing,
     });
   }
@@ -378,7 +380,9 @@ export function App() {
           setActiveTab('book');
         }}
         onOpenNewClub={() => setShowClubModal(true)}
-        onOpenProfile={() => setShowProfileModal(true)}
+        onOpenProfile={() => {
+          if (userProfile) setShowProfileModal(true);
+        }}
         onSignIn={handleHeaderSignIn}
         onGoHome={() => {
           setSelectedCycleId(null);
@@ -392,9 +396,11 @@ export function App() {
       {authUser && activeClub && (
         <nav className="nav-bar" aria-label="Seções do clube">
           <div className="container">
-            <div className="nav-tabs">
+            <div className="nav-tabs" role="tablist" aria-label="Abas do clube">
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'book'}
                 id="tab-book"
                 className={`nav-tab ${activeTab === 'book' ? 'active' : ''}`}
                 onClick={() => setActiveTab('book')}
@@ -404,6 +410,8 @@ export function App() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'members'}
                 id="tab-members"
                 className={`nav-tab ${activeTab === 'members' ? 'active' : ''}`}
                 onClick={() => setActiveTab('members')}
@@ -413,6 +421,8 @@ export function App() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'rotation'}
                 id="tab-rotation"
                 className={`nav-tab ${activeTab === 'rotation' ? 'active' : ''}`}
                 onClick={() => setActiveTab('rotation')}
@@ -422,6 +432,8 @@ export function App() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={activeTab === 'archive'}
                 id="tab-archive"
                 className={`nav-tab ${activeTab === 'archive' ? 'active' : ''}`}
                 onClick={() => setActiveTab('archive')}
@@ -433,6 +445,8 @@ export function App() {
                 <>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'reminders'}
                     id="tab-reminders"
                     className={`nav-tab ${activeTab === 'reminders' ? 'active' : ''}`}
                     onClick={() => setActiveTab('reminders')}
@@ -442,6 +456,8 @@ export function App() {
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'settings'}
                     id="tab-settings"
                     className={`nav-tab ${activeTab === 'settings' ? 'active' : ''}`}
                     onClick={() => setActiveTab('settings')}
@@ -464,6 +480,7 @@ export function App() {
             </div>
           ) : !authUser || (clubsLoaded && !activeClub) ? (
             <LandingWelcome
+              theme={theme}
               isSignedIn={Boolean(authUser)}
               userProfile={userProfile}
               authNotice={authNotice}
@@ -501,8 +518,11 @@ export function App() {
                   onCompleteCycle={async (c) => {
                     await updateCycleStatus(c.id, 'completed');
                   }}
-                  onDeleteCycle={async (c, entryIds) => {
-                    await deleteReadingCycle(c.id, entryIds);
+                  onReopenCycle={async (c) => {
+                    await updateCycleStatus(c.id, 'active');
+                  }}
+                  onDeleteCycle={async (c) => {
+                    await deleteReadingCycle(activeClub.id, c.id);
                     setSelectedCycleId(null);
                   }}
                   onSaveEntry={handleSaveEntry}
@@ -516,7 +536,7 @@ export function App() {
                   currentUserId={authUser.uid}
                   isAdmin={isAdmin}
                   onInviteMember={async (payload) => {
-                    await inviteClubMember(activeClub, payload);
+                    await inviteClubMember(activeClub, payload, members);
                   }}
                   onToggleRole={async (member) => {
                     await updateClubMember(activeClub, member, {
@@ -567,6 +587,7 @@ export function App() {
 
               {activeTab === 'settings' && isAdmin && (
                 <ClubSettingsView
+                  theme={theme}
                   club={activeClub}
                   fields={fields}
                   onSaveClubSettings={async (updates) => {
@@ -588,6 +609,7 @@ export function App() {
       {showClubModal && (
         <LandingWelcome
           isModal
+          theme={theme}
           isSignedIn={Boolean(authUser)}
           userProfile={userProfile}
           authNotice={authNotice}

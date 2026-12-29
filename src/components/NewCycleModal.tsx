@@ -36,9 +36,22 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
   const initialMonthKey = editingCycle?.monthKey || minMonthKey;
   const initialRange = getMonthDateRange(initialMonthKey);
 
+  // Allow keeping the original month when editing a past-month cycle
+  const inputMinMonth =
+    editingCycle && editingCycle.monthKey < minMonthKey ? editingCycle.monthKey : minMonthKey;
+
+  const hasOriginalChooser = Boolean(
+    editingCycle?.chooserMemberId &&
+      members.some((m) => m.id === editingCycle.chooserMemberId)
+  );
+  const legacyChooserKey =
+    editingCycle && !hasOriginalChooser && editingCycle.chooserName ? '__legacy__' : '';
+
   const [monthKey, setMonthKey] = useState(initialMonthKey);
   const [chooserId, setChooserId] = useState(
-    editingCycle?.chooserMemberId || suggestedChooser?.id || members[0]?.id || ''
+    hasOriginalChooser
+      ? editingCycle!.chooserMemberId!
+      : legacyChooserKey || suggestedChooser?.id || members[0]?.id || ''
   );
   const [selectedBook, setSelectedBook] = useState<{
     title: string;
@@ -74,9 +87,18 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
 
   const monthRange = getMonthDateRange(monthKey);
 
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !saving) onClose();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, saving]);
+
   function handleMonthChange(nextMonth: string) {
     if (!nextMonth) return;
-    if (nextMonth < minMonthKey) {
+    const isKeepingOriginalPast = Boolean(editingCycle && nextMonth === editingCycle.monthKey);
+    if (!isKeepingOriginalPast && nextMonth < minMonthKey) {
       setError('Não é possível escolher um mês que já passou.');
       return;
     }
@@ -173,9 +195,19 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
       setError('Informe o dia provável da reunião.');
       return;
     }
-
     const { startDate, endDate } = getMonthDateRange(monthKey);
+    if (meetingDate < startDate) {
+      setError(`O dia provável da reunião não pode ser anterior a ${formatDateBr(startDate)}.`);
+      return;
+    }
+
     const chosenMember = members.find((m) => m.id === chooserId);
+    const resolvedChooserId =
+      chooserId === '__legacy__' ? editingCycle?.chooserMemberId || '' : chosenMember?.id || '';
+    const resolvedChooserName =
+      chooserId === '__legacy__'
+        ? editingCycle?.chooserName || 'Clube'
+        : chosenMember?.name || 'Clube';
 
     setSaving(true);
     setError(null);
@@ -185,14 +217,14 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           clubId: club.id,
           monthKey,
           monthLabel: formatMonthLabel(monthKey),
-          chooserMemberId: chosenMember?.id || '',
-          chooserName: chosenMember?.name || 'Clube',
-          bookTitle: selectedBook.title.trim(),
-          bookAuthor: selectedBook.author.trim(),
-          bookCoverUrl: selectedBook.coverUrl.trim(),
-          bookSynopsis: selectedBook.synopsis.trim(),
+          chooserMemberId: resolvedChooserId,
+          chooserName: resolvedChooserName,
+          bookTitle: selectedBook.title.trim().slice(0, 160),
+          bookAuthor: selectedBook.author.trim().slice(0, 120),
+          bookCoverUrl: selectedBook.coverUrl.trim().slice(0, 600),
+          bookSynopsis: selectedBook.synopsis.trim().slice(0, 2000),
           ...(selectedBook.pages && selectedBook.pages > 0 ? { bookPages: selectedBook.pages } : {}),
-          bookPublishedYear: selectedBook.publishedYear.trim(),
+          bookPublishedYear: selectedBook.publishedYear.trim().slice(0, 16),
           startDate,
           midPeriodDate: computeMidpointDate(startDate, endDate),
           meetingDate,
@@ -210,7 +242,15 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
   }
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Cadastrar livro do mês">
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cadastrar livro do mês"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !saving) onClose();
+      }}
+    >
       <div className="modal-panel" style={{ maxWidth: 640 }}>
         <div className="modal-header">
           <div>
@@ -222,8 +262,12 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           </button>
         </div>
 
-        <form className="form-stack" onSubmit={handleSubmit}>
-          {error && <div className="alert alert-error">{error}</div>}
+        <form className="form-stack" onSubmit={handleSubmit} noValidate>
+          {error && (
+            <div className="alert alert-error" role="alert">
+              {error}
+            </div>
+          )}
 
           {/* Automatic Book Search (Read-only filled metadata) */}
           {!selectedBook ? (
@@ -330,7 +374,6 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                   <span className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>
                     {selectedBook.author}
                     {selectedBook.publishedYear ? ` • ${selectedBook.publishedYear}` : ''}
-                    {selectedBook.pages ? ` • ${selectedBook.pages} páginas` : ''}
                   </span>
                   {selectedBook.synopsis && (
                     <p
@@ -372,7 +415,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 id="cycle-month"
                 type="month"
                 className="input"
-                min={minMonthKey}
+                min={inputMinMonth}
                 value={monthKey}
                 onChange={(e) => handleMonthChange(e.target.value)}
                 required
@@ -393,6 +436,9 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 value={chooserId}
                 onChange={(e) => setChooserId(e.target.value)}
               >
+                {legacyChooserKey && editingCycle && (
+                  <option value="__legacy__">{editingCycle.chooserName} (ex-membro)</option>
+                )}
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
@@ -418,7 +464,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
             />
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-secondary" onClick={onClose}>
               Cancelar
             </button>
@@ -426,7 +472,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
               type="submit"
               id="cycle-save-btn"
               className="btn btn-primary"
-              disabled={saving || !selectedBook || loadingPages}
+              disabled={saving || !selectedBook}
             >
               {saving ? 'Salvando...' : editingCycle ? 'Salvar alterações' : 'Iniciar ciclo mensal'}
             </button>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -11,6 +11,7 @@ import {
   Lock,
   Plus,
   Quote,
+  RotateCcw,
   Star,
   Trash2,
   Unlock,
@@ -20,9 +21,11 @@ import {
 import {
   downloadCycleIcs,
   formatDateBr,
+  formatIsoTimestampBr,
   formatNameListPt,
   getGoogleCalendarUrl,
   getMonthDateRange,
+  getTodayIsoLocal,
 } from '../constants/defaultFields';
 import type {
   Club,
@@ -46,11 +49,9 @@ interface CurrentBookViewProps {
   onOpenNewCycle: () => void;
   onEditCycle: (cycle: ReadingCycle) => void;
   onCompleteCycle: (cycle: ReadingCycle) => Promise<void>;
-  onDeleteCycle: (cycle: ReadingCycle, entryIds: string[]) => Promise<void>;
-  onSaveEntry: (payload: {
-    values: Record<string, FieldValue>;
-    stage: 'mid_period' | 'final_review';
-  }) => Promise<void>;
+  onReopenCycle: (cycle: ReadingCycle) => Promise<void>;
+  onDeleteCycle: (cycle: ReadingCycle) => Promise<void>;
+  onSaveEntry: (payload: { values: Record<string, FieldValue> }) => Promise<void>;
 }
 
 export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
@@ -65,6 +66,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   onOpenNewCycle,
   onEditCycle,
   onCompleteCycle,
+  onReopenCycle,
   onDeleteCycle,
   onSaveEntry,
 }) => {
@@ -89,31 +91,54 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   const [formValues, setFormValues] = useState<Record<string, FieldValue>>({});
   const [saving, setSaving] = useState(false);
   const [closingCycle, setClosingCycle] = useState(false);
+  const [showCompleteModal, setShowCompleteModal] = useState(false);
+  const [completeError, setCompleteError] = useState<string | null>(null);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletingCycle, setDeletingCycle] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(
     null
   );
 
+  const lastSyncedKeyRef = useRef<string>('');
+
+  // Reset form when switching cycle or receiving a newer saved entry, without wiping unsaved drafts on field list updates
   useEffect(() => {
-    const initial: Record<string, FieldValue> = {};
-    for (const f of reviewFields) {
-      const existingVal = myEntry?.values?.[f.key];
-      if (existingVal !== undefined) {
-        initial[f.key] = existingVal;
-      } else if (f.type === 'quotes') {
-        initial[f.key] = [{ text: '', page: '' }];
-      } else if (f.type === 'rating') {
-        initial[f.key] = myEntry?.rating || 0;
-      } else if (f.type === 'boolean') {
-        initial[f.key] = false;
-      } else {
-        initial[f.key] = '';
+    const syncKey = `${cycle?.id || ''}:${myEntry?.updatedAt || ''}`;
+    const isFullReset = lastSyncedKeyRef.current !== syncKey;
+    lastSyncedKeyRef.current = syncKey;
+
+    setFormValues((prev) => {
+      const next: Record<string, FieldValue> = isFullReset ? {} : { ...prev };
+      for (const f of reviewFields) {
+        if (!isFullReset && next[f.key] !== undefined) continue;
+        const existingVal = myEntry?.values?.[f.key];
+        if (existingVal !== undefined) {
+          next[f.key] = existingVal;
+        } else if (f.type === 'quotes') {
+          next[f.key] = [{ text: '', page: '' }];
+        } else if (f.type === 'rating') {
+          next[f.key] = myEntry?.rating || 0;
+        } else if (f.type === 'boolean') {
+          next[f.key] = false;
+        } else {
+          next[f.key] = '';
+        }
       }
+      return next;
+    });
+  }, [cycle?.id, myEntry?.updatedAt, reviewFields]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (showDeleteModal && !deletingCycle) setShowDeleteModal(false);
+      if (showCompleteModal && !closingCycle) setShowCompleteModal(false);
     }
-    setFormValues(initial);
-  }, [cycle?.id, myEntry?.updatedAt, reviewFields.length]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showDeleteModal, deletingCycle, showCompleteModal, closingCycle]);
 
   if (!cycle) {
     return (
@@ -124,27 +149,31 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         <span className="eyebrow">Prateleira Pronta</span>
         <h2 style={{ fontSize: '1.65rem', marginBottom: 8 }}>Nenhum livro ativo neste mês ainda</h2>
         <p className="muted" style={{ maxWidth: '48ch', margin: '0 auto 22px' }}>
-          Escolha o primeiro livro da leitura mensal e informe o dia provável da reunião para
-          liberar o caderno de avaliações da família.
+          {isAdmin
+            ? 'Escolha o livro da leitura mensal e informe o dia provável da reunião para liberar o caderno de avaliações do clube.'
+            : 'Aguardando um administrador cadastrar o livro do mês e o dia provável da reunião.'}
         </p>
-        <button
-          type="button"
-          id="start-first-cycle-btn"
-          className="btn btn-primary"
-          onClick={onOpenNewCycle}
-        >
-          <Plus size={16} />
-          <span>Cadastrar livro do mês</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            id="start-first-cycle-btn"
+            className="btn btn-primary"
+            onClick={onOpenNewCycle}
+          >
+            <Plus size={16} />
+            <span>Cadastrar livro do mês</span>
+          </button>
+        )}
       </div>
     );
   }
 
+  const activeMembers = members.filter((m) => m.status === 'active' && Boolean(m.userId));
   const finalContributors = cycleEntries.filter((e) => e.hasFinalSubmission && Number(e.rating) > 0);
   const finishedUserIds = new Set(finalContributors.map((e) => e.userId));
-  const pendingReaders = members.filter((m) => !m.userId || !finishedUserIds.has(m.userId));
-  const allMembersFinished = members.length > 0 && pendingReaders.length === 0;
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const pendingReaders = activeMembers.filter((m) => !finishedUserIds.has(m.userId!));
+  const allMembersFinished = activeMembers.length > 0 && pendingReaders.length === 0;
+  const todayIso = getTodayIsoLocal();
   const isBeforeMeeting = Boolean(cycle.meetingDate && todayIso < cycle.meetingDate);
   const canCloseCycle = !isBeforeMeeting || allMembersFinished;
 
@@ -186,16 +215,33 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     setFieldValue(key, next.length > 0 ? next : [{ text: '', page: '' }]);
   }
 
-  async function handleCompleteClick() {
+  async function handleConfirmComplete() {
     if (!cycle || !canCloseCycle) return;
+    setClosingCycle(true);
+    setCompleteError(null);
+    try {
+      await onCompleteCycle(cycle);
+      setShowCompleteModal(false);
+    } catch (err) {
+      setCompleteError(
+        err instanceof Error ? err.message : 'Não foi possível encerrar o ciclo.'
+      );
+    } finally {
+      setClosingCycle(false);
+    }
+  }
+
+  async function handleReopenClick() {
+    if (!cycle) return;
     setClosingCycle(true);
     setFeedback(null);
     try {
-      await onCompleteCycle(cycle);
+      await onReopenCycle(cycle);
+      setFeedback({ type: 'success', text: 'Ciclo reaberto com sucesso.' });
     } catch (err) {
       setFeedback({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Não foi possível encerrar o ciclo.',
+        text: err instanceof Error ? err.message : 'Não foi possível reabrir o ciclo.',
       });
     } finally {
       setClosingCycle(false);
@@ -206,19 +252,15 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     e.preventDefault();
     if (!cycle || !isDeleteNameMatched) return;
     setDeletingCycle(true);
-    setFeedback(null);
+    setDeleteError(null);
     try {
-      await onDeleteCycle(
-        cycle,
-        cycleEntries.map((entry) => entry.id)
-      );
+      await onDeleteCycle(cycle);
       setShowDeleteModal(false);
       setDeleteConfirmName('');
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Não foi possível excluir o livro do mês.',
-      });
+      setDeleteError(
+        err instanceof Error ? err.message : 'Não foi possível excluir o livro do mês.'
+      );
     } finally {
       setDeletingCycle(false);
     }
@@ -234,7 +276,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       const val = formValues[field.key];
       if (field.type === 'rating') {
         const num = Number(val || 0);
-        if (field.required && (num < 1 || num > 5)) {
+        if ((field.required || field.isCore) && (num < 1 || num > 5)) {
           setFeedback({ type: 'error', text: `Selecione uma nota de 1 a 5 em "${field.label}".` });
           return;
         }
@@ -243,7 +285,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         const rows = (Array.isArray(val) ? (val as QuoteItem[]) : [])
           .map((q) => ({ text: (q.text || '').trim(), page: (q.page || '').trim() }))
           .filter((q) => q.text.length > 0);
-        if (field.required && rows.length === 0) {
+        if ((field.required || field.isCore) && rows.length === 0) {
           setFeedback({
             type: 'error',
             text: `Adicione ao menos uma passagem em "${field.label}".`,
@@ -255,7 +297,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         payloadValues[field.key] = Boolean(val);
       } else {
         const text = String(val || '').trim();
-        if (field.required && !text) {
+        if ((field.required || field.isCore) && !text) {
           setFeedback({ type: 'error', text: `Preencha o campo obrigatório "${field.label}".` });
           return;
         }
@@ -265,7 +307,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
     setSaving(true);
     try {
-      await onSaveEntry({ values: payloadValues, stage: 'final_review' });
+      await onSaveEntry({ values: payloadValues });
       setFeedback({
         type: 'success',
         text: 'Avaliação registrada! O caderno do mês foi desbloqueado abaixo.',
@@ -279,6 +321,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       setSaving(false);
     }
   }
+
+  const monthRange = getMonthDateRange(cycle.monthKey);
 
   return (
     <div>
@@ -300,13 +344,16 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 <Edit3 size={14} />
                 <span>Editar ciclo</span>
               </button>
-              {cycle.status === 'active' && (
+              {cycle.status === 'active' ? (
                 <button
                   type="button"
                   id="complete-cycle-btn"
                   className="btn btn-secondary btn-sm"
                   disabled={!canCloseCycle || closingCycle}
-                  onClick={handleCompleteClick}
+                  onClick={() => {
+                    setCompleteError(null);
+                    setShowCompleteModal(true);
+                  }}
                   title={
                     canCloseCycle
                       ? 'Encerrar este ciclo mensal'
@@ -316,6 +363,17 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                   <CheckCircle2 size={14} />
                   <span>{closingCycle ? 'Encerrando...' : 'Encerrar ciclo'}</span>
                 </button>
+              ) : (
+                <button
+                  type="button"
+                  id="reopen-cycle-btn"
+                  className="btn btn-secondary btn-sm"
+                  disabled={closingCycle}
+                  onClick={handleReopenClick}
+                >
+                  <RotateCcw size={14} />
+                  <span>{closingCycle ? 'Reabrindo...' : 'Reabrir ciclo'}</span>
+                </button>
               )}
               <button
                 type="button"
@@ -323,6 +381,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 className="btn btn-danger-ghost btn-sm"
                 onClick={() => {
                   setDeleteConfirmName('');
+                  setDeleteError(null);
                   setShowDeleteModal(true);
                 }}
               >
@@ -344,10 +403,10 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       </div>
 
       {isAdmin && cycle.status === 'active' && isBeforeMeeting && !allMembersFinished && (
-        <div className="alert alert-info" style={{ marginBottom: 18 }}>
+        <div className="alert alert-info" role="status" style={{ marginBottom: 18 }}>
           <span>
-            O encerramento antecipado só é liberado quando todos os membros finalizarem a leitura e
-            enviarem nota e avaliação. Ainda faltam:{' '}
+            O encerramento antecipado só é liberado quando todos os membros ativos finalizarem a
+            leitura e enviarem nota e avaliação. Ainda faltam:{' '}
             <strong>{formatNameListPt(pendingReaders.map((m) => m.name))}</strong>.
           </span>
         </div>
@@ -376,7 +435,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 </span>
               )}
               <span className="badge">
-                {finalContributors.length} de {Math.max(members.length, 1)} avaliaram
+                {finalContributors.length} de {Math.max(activeMembers.length, 1)} avaliaram
               </span>
             </div>
 
@@ -399,10 +458,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                   Dia provável da reunião: {formatDateBr(cycle.meetingDate)}
                 </span>
                 <span className="meeting-sub">
-                  {(() => {
-                    const monthRange = getMonthDateRange(cycle.monthKey);
-                    return `Período do ciclo: ${formatDateBr(monthRange.startDate)} a ${formatDateBr(monthRange.endDate)}`;
-                  })()}
+                  Período do ciclo: {formatDateBr(monthRange.startDate)} a{' '}
+                  {formatDateBr(monthRange.endDate)}
                 </span>
               </div>
 
@@ -441,25 +498,42 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           {feedback && (
             <div
               className={`alert ${feedback.type === 'error' ? 'alert-error' : 'alert-success'}`}
+              role="alert"
               style={{ marginBottom: 16 }}
             >
               {feedback.text}
             </div>
           )}
 
-          <form className="form-stack" onSubmit={handleSubmit}>
+          <form className="form-stack" onSubmit={handleSubmit} noValidate>
             {reviewFields.map((field) => {
               const val = formValues[field.key];
+              const isGroupField = field.type === 'rating' || field.type === 'quotes';
               return (
                 <div className="field-group" key={field.id}>
-                  <label className="field-label" htmlFor={`field-${field.key}`}>
-                    <span>{field.label}</span>
-                    {field.required && <span className="field-required">Obrigatório</span>}
-                  </label>
+                  {isGroupField ? (
+                    <span className="field-label" id={`label-${field.key}`}>
+                      <span>{field.label}</span>
+                      {(field.required || field.isCore) && (
+                        <span className="field-required">Obrigatório</span>
+                      )}
+                    </span>
+                  ) : (
+                    <label className="field-label" htmlFor={`field-${field.key}`}>
+                      <span>{field.label}</span>
+                      {(field.required || field.isCore) && (
+                        <span className="field-required">Obrigatório</span>
+                      )}
+                    </label>
+                  )}
                   {field.helperText && <p className="field-helper">{field.helperText}</p>}
 
                   {field.type === 'rating' && (
-                    <div className="star-picker" role="radiogroup" aria-label={field.label}>
+                    <div
+                      className="star-picker"
+                      role="radiogroup"
+                      aria-labelledby={`label-${field.key}`}
+                    >
                       {[1, 2, 3, 4, 5].map((star) => {
                         const current = Number(val || 0);
                         const filled = star <= current;
@@ -467,7 +541,9 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                           <button
                             key={star}
                             type="button"
-                            id={`rating-star-${star}`}
+                            role="radio"
+                            aria-checked={current === star}
+                            id={`rating-star-${field.key}-${star}`}
                             className={`star-btn ${filled ? 'filled' : ''}`}
                             onClick={() => setFieldValue(field.key, star)}
                             aria-label={`Nota ${star} de 5`}
@@ -536,6 +612,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                           <div className="quote-editor-row" key={idx}>
                             <textarea
                               id={`quote-text-${field.key}-${idx}`}
+                              aria-label={`Passagem ${idx + 1}`}
                               className="textarea"
                               style={{ minHeight: 74, fontFamily: 'var(--font-serif)', fontSize: '1rem' }}
                               placeholder="Transcreva a passagem que mais chamou sua atenção..."
@@ -546,6 +623,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                             />
                             <input
                               className="input"
+                              aria-label={`Página ou capítulo da passagem ${idx + 1} (opcional)`}
                               placeholder="Pág. / cap."
                               value={q.page || ''}
                               onChange={(e) =>
@@ -662,7 +740,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                         </strong>
                         <span className="muted" style={{ fontSize: '0.78rem' }}>
                           {entry.finalSubmittedAt
-                            ? `Avaliado em ${formatDateBr(entry.finalSubmittedAt.slice(0, 10))}`
+                            ? `Avaliado em ${formatIsoTimestampBr(entry.finalSubmittedAt)}`
                             : 'Avaliação'}
                         </span>
                       </div>
@@ -734,12 +812,77 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         </section>
       </div>
 
+      {/* Confirm Complete Cycle Modal */}
+      {showCompleteModal && isAdmin && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar encerramento do ciclo"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !closingCycle) setShowCompleteModal(false);
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 460 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">Encerramento</span>
+                <h2>Encerrar ciclo mensal?</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShowCompleteModal(false)}
+                aria-label="Fechar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="form-stack">
+              {completeError && (
+                <div className="alert alert-error" role="alert">
+                  {completeError}
+                </div>
+              )}
+              <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
+                Ao encerrar o ciclo de <strong>“{cycle.bookTitle}”</strong> ({cycle.monthLabel}),
+                o caderno de avaliações ficará aberto para consulta de todos no Acervo. Você poderá
+                reabrir o ciclo depois se precisar.
+              </p>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowCompleteModal(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  id="confirm-complete-cycle-btn"
+                  className="btn btn-primary"
+                  disabled={closingCycle}
+                  onClick={handleConfirmComplete}
+                >
+                  <CheckCircle2 size={14} />
+                  <span>{closingCycle ? 'Encerrando...' : 'Confirmar encerramento'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Delete Book Modal */}
       {showDeleteModal && isAdmin && (
         <div
           className="modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Confirmar exclusão do livro do mês"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingCycle) setShowDeleteModal(false);
+          }}
         >
           <div className="modal-panel" style={{ maxWidth: 480 }}>
             <div className="modal-header">
@@ -759,13 +902,19 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               </button>
             </div>
 
-            <form className="form-stack" onSubmit={handleConfirmDelete}>
+            <form className="form-stack" onSubmit={handleConfirmDelete} noValidate>
+              {deleteError && (
+                <div className="alert alert-error" role="alert">
+                  {deleteError}
+                </div>
+              )}
+
               <div className="alert alert-error">
                 <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div>
                   Você tem certeza que deseja excluir <strong>“{cycle.bookTitle}”</strong> (
-                  {cycle.monthLabel})? Todas as avaliações e passagens registradas neste ciclo
-                  também serão removidas permanentemente.
+                  {cycle.monthLabel})? Todas as avaliações, passagens e registros de lembretes deste
+                  ciclo também serão removidos permanentemente.
                 </div>
               </div>
 
@@ -788,7 +937,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 </p>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn btn-secondary"
@@ -799,12 +948,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 <button
                   type="submit"
                   id="confirm-delete-cycle-btn"
-                  className="btn btn-primary"
-                  style={{
-                    background: 'var(--danger)',
-                    borderColor: 'var(--danger)',
-                    color: '#FDFBF7',
-                  }}
+                  className="btn btn-danger-solid"
                   disabled={!isDeleteNameMatched || deletingCycle}
                 >
                   <Trash2 size={14} />

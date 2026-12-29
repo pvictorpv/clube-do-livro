@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  Lock,
   Plus,
   RefreshCw,
   Save,
@@ -13,6 +14,7 @@ import { ACCENT_THEMES, generateInviteCode } from '../constants/defaultFields';
 import type { AccentTheme, Club, ClubField, FieldType } from '../types';
 
 interface ClubSettingsViewProps {
+  theme: 'light' | 'dark';
   club: Club;
   fields: ClubField[];
   onSaveClubSettings: (
@@ -42,7 +44,10 @@ const FIELD_TYPE_LABELS: Record<FieldType, string> = {
   boolean: 'Sim / Não',
 };
 
+const INVITE_CODE_REGEX = /^[A-Z0-9-]{4,24}$/;
+
 export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
+  theme,
   club,
   fields,
   onSaveClubSettings,
@@ -56,9 +61,20 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
   const [deadlineDays, setDeadlineDays] = useState(String(club.deadlineReminderDaysBefore ?? 3));
   const [accentTheme, setAccentTheme] = useState<AccentTheme>(club.accentTheme || 'oxblood');
   const [savingClub, setSavingClub] = useState(false);
+  const [fieldBusy, setFieldBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(
     null
   );
+
+  // Sync local inputs when switching clubs or receiving external club updates
+  useEffect(() => {
+    setName(club.name);
+    setDescription(club.description || '');
+    setInviteCode(club.inviteCode);
+    setSpoilerLock(club.spoilerLock);
+    setDeadlineDays(String(club.deadlineReminderDaysBefore ?? 3));
+    setAccentTheme(club.accentTheme || 'oxblood');
+  }, [club.id, club.updatedAt]);
 
   // New custom field builder state
   const [newLabel, setNewLabel] = useState('');
@@ -74,14 +90,27 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
 
   async function handleSaveClub(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    const cleanName = name.trim();
+    const cleanCode = inviteCode.trim().toUpperCase();
+    if (!cleanName) {
+      setFeedback({ type: 'error', text: 'Informe o nome do clube.' });
+      return;
+    }
+    if (!INVITE_CODE_REGEX.test(cleanCode)) {
+      setFeedback({
+        type: 'error',
+        text: 'O código de convite deve ter entre 4 e 24 caracteres (apenas letras, números e hífen).',
+      });
+      return;
+    }
+
     setSavingClub(true);
     setFeedback(null);
     try {
       await onSaveClubSettings({
-        name: name.trim(),
+        name: cleanName,
         description: description.trim(),
-        inviteCode: inviteCode.trim().toUpperCase(),
+        inviteCode: cleanCode,
         spoilerLock,
         midPeriodReminderEnabled: false,
         deadlineReminderDaysBefore: Math.max(1, Math.min(14, Number(deadlineDays) || 3)),
@@ -100,7 +129,10 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
 
   async function handleAddField(e: React.FormEvent) {
     e.preventDefault();
-    if (!newLabel.trim()) return;
+    if (!newLabel.trim()) {
+      setFeedback({ type: 'error', text: 'Informe o nome do novo campo.' });
+      return;
+    }
     const slugKey = newLabel
       .trim()
       .toLowerCase()
@@ -165,17 +197,59 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
 
   async function moveField(index: number, delta: -1 | 1) {
     const target = index + delta;
-    if (target < 0 || target >= sortedFields.length) return;
-    const a = sortedFields[index];
-    const b = sortedFields[target];
-    await Promise.all([
-      onSaveField({ ...a, order: b.order }),
-      onSaveField({ ...b, order: a.order }),
-    ]);
+    if (target < 0 || target >= sortedFields.length || fieldBusy) return;
+    setFieldBusy(true);
+    setFeedback(null);
+    try {
+      const reordered = [...sortedFields];
+      const [moved] = reordered.splice(index, 1);
+      reordered.splice(target, 0, moved);
+      await Promise.all(
+        reordered.map((f, idx) => {
+          const nextOrder = idx + 1;
+          return f.order !== nextOrder ? onSaveField({ ...f, order: nextOrder }) : Promise.resolve();
+        })
+      );
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível reordenar os campos.',
+      });
+    } finally {
+      setFieldBusy(false);
+    }
   }
 
   async function toggleRequired(field: ClubField) {
-    await onSaveField({ ...field, required: !field.required });
+    if (field.isCore || fieldBusy) return;
+    setFieldBusy(true);
+    setFeedback(null);
+    try {
+      await onSaveField({ ...field, required: !field.required });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível atualizar o campo.',
+      });
+    } finally {
+      setFieldBusy(false);
+    }
+  }
+
+  async function handleToggleArchive(field: ClubField) {
+    if (field.isCore || fieldBusy) return;
+    setFieldBusy(true);
+    setFeedback(null);
+    try {
+      await onToggleArchiveField(field);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível arquivar/reativar o campo.',
+      });
+    } finally {
+      setFieldBusy(false);
+    }
   }
 
   return (
@@ -190,6 +264,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
       {feedback && (
         <div
           className={`alert ${feedback.type === 'error' ? 'alert-error' : 'alert-success'}`}
+          role="alert"
           style={{ marginBottom: 18 }}
         >
           {feedback.text}
@@ -204,8 +279,9 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
             <h2 style={{ fontSize: '1.35rem' }}>Campos da ficha de leitura</h2>
           </div>
           <p className="muted" style={{ margin: '0 0 18px', fontSize: '0.86rem' }}>
-            Personalize o que os membros preenchem em cada livro. Você pode criar novos campos,
-            mudar a obrigatoriedade ou arquivar campos sem apagar o histórico dos livros anteriores.
+            Personalize o que os membros preenchem em cada livro. Nota, avaliação e passagens são
+            essenciais; você pode criar novos campos, mudar a obrigatoriedade ou arquivá-los sem
+            apagar o histórico anterior.
           </p>
 
           <div className="ledger-list" style={{ marginBottom: 22 }}>
@@ -219,7 +295,14 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                     <strong>{field.label}</strong>
                     <span className="badge">{FIELD_TYPE_LABELS[field.type]}</span>
-                    {field.required && <span className="badge badge-accent">Obrigatório</span>}
+                    {field.isCore && (
+                      <span className="badge badge-accent">
+                        <Lock size={10} /> Essencial
+                      </span>
+                    )}
+                    {!field.isCore && field.required && (
+                      <span className="badge badge-accent">Obrigatório</span>
+                    )}
                     {field.archived && <span className="badge badge-warning">Arquivado</span>}
                   </div>
                   {field.helperText && (
@@ -230,17 +313,20 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => toggleRequired(field)}
-                  >
-                    {field.required ? 'Tornar opcional' : 'Tornar obrigatório'}
-                  </button>
+                  {!field.isCore && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      disabled={fieldBusy}
+                      onClick={() => toggleRequired(field)}
+                    >
+                      {field.required ? 'Tornar opcional' : 'Tornar obrigatório'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="icon-btn"
-                    disabled={index === 0}
+                    disabled={fieldBusy || index === 0}
                     onClick={() => moveField(index, -1)}
                     aria-label={`Subir ${field.label}`}
                   >
@@ -249,21 +335,24 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                   <button
                     type="button"
                     className="icon-btn"
-                    disabled={index === sortedFields.length - 1}
+                    disabled={fieldBusy || index === sortedFields.length - 1}
                     onClick={() => moveField(index, 1)}
                     aria-label={`Descer ${field.label}`}
                   >
                     <ArrowDown size={14} />
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onToggleArchiveField(field)}
-                    title={field.archived ? 'Reativar campo' : 'Arquivar/desativar campo'}
-                  >
-                    {field.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
-                    <span>{field.archived ? 'Reativar' : 'Remover'}</span>
-                  </button>
+                  {!field.isCore && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={fieldBusy}
+                      onClick={() => handleToggleArchive(field)}
+                      title={field.archived ? 'Reativar campo' : 'Arquivar campo (reversível)'}
+                    >
+                      {field.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+                      <span>{field.archived ? 'Reativar' : 'Arquivar'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
@@ -273,6 +362,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
             className="card-subtle form-stack"
             onSubmit={handleAddField}
             style={{ gap: 14 }}
+            noValidate
           >
             <strong style={{ fontSize: '0.92rem' }}>Adicionar novo campo personalizado</strong>
             <div className="form-grid-2">
@@ -283,7 +373,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                 <input
                   id="new-field-label"
                   className="input"
-                  placeholder="Ex.: Personagem favorito, Trilha sonora, Recomendaria?"
+                  placeholder="Ex.: Personagem favorito, Recomendaria?"
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
                   maxLength={80}
@@ -361,7 +451,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
         {/* General Club Settings */}
         <section className="card">
           <h2 style={{ fontSize: '1.35rem', marginBottom: 14 }}>Dados e regras do clube</h2>
-          <form className="form-stack" onSubmit={handleSaveClub}>
+          <form className="form-stack" onSubmit={handleSaveClub} noValidate>
             <div className="form-grid-2">
               <div className="field-group">
                 <label className="field-label" htmlFor="settings-club-name">
@@ -394,6 +484,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                     type="button"
                     className="icon-btn"
                     title="Gerar novo código"
+                    aria-label="Gerar novo código de convite"
                     onClick={() => setInviteCode(generateInviteCode(name))}
                   >
                     <RefreshCw size={15} />
@@ -428,7 +519,12 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                   >
                     <span
                       className="swatch-dot"
-                      style={{ background: ACCENT_THEMES[key].swatchLight }}
+                      style={{
+                        background:
+                          theme === 'dark'
+                            ? ACCENT_THEMES[key].swatchDark
+                            : ACCENT_THEMES[key].swatchLight,
+                      }}
                     />
                     <span>{ACCENT_THEMES[key].label}</span>
                   </button>
@@ -454,20 +550,22 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
               </label>
 
               <div className="toggle-row">
-                <span>
+                <label htmlFor="settings-deadline-days" style={{ cursor: 'pointer' }}>
                   <strong style={{ display: 'block', fontSize: '0.88rem' }}>
                     Lembrete por e-mail: quantos dias antes da reunião?
                   </strong>
                   <span className="muted" style={{ fontSize: '0.8rem' }}>
                     Define quando avisar quem ainda não enviou a avaliação do livro.
                   </span>
-                </span>
+                </label>
                 <input
+                  id="settings-deadline-days"
                   type="number"
                   min={1}
                   max={14}
                   className="input"
                   style={{ width: 84 }}
+                  aria-label="Dias antes da reunião para enviar lembrete"
                   value={deadlineDays}
                   onChange={(e) => setDeadlineDays(e.target.value)}
                 />

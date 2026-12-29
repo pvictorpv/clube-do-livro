@@ -1,13 +1,15 @@
 import type { AccentTheme, ClubField, ReadingCycle } from '../types';
 
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export const ACCENT_THEMES: Record<
   AccentTheme,
-  { label: string; swatchLight: string; swatchDark: string }
+  { label: string; shortLabel: string; swatchLight: string; swatchDark: string }
 > = {
-  oxblood: { label: 'Encadernação Bordô', swatchLight: '#8C3B2B', swatchDark: '#C96A52' },
-  forest: { label: 'Verde Biblioteca', swatchLight: '#2D5241', swatchDark: '#6CA88B' },
-  navy: { label: 'Azul Clássico', swatchLight: '#274060', swatchDark: '#7AA2D4' },
-  ochre: { label: 'Ocre Dourado', swatchLight: '#8F6224', swatchDark: '#D2A256' },
+  oxblood: { label: 'Encadernação Bordô', shortLabel: 'Bordô', swatchLight: '#8C3B2B', swatchDark: '#D97B62' },
+  forest: { label: 'Verde Biblioteca', shortLabel: 'Verde', swatchLight: '#2D5241', swatchDark: '#6CA88B' },
+  navy: { label: 'Azul Clássico', shortLabel: 'Azul', swatchLight: '#274060', swatchDark: '#7AA2D4' },
+  ochre: { label: 'Ocre Dourado', shortLabel: 'Ocre', swatchLight: '#8F6224', swatchDark: '#D2A256' },
 };
 
 export function createDefaultClubFields(clubId: string, nowIso: string): ClubField[] {
@@ -105,6 +107,24 @@ export function formatDateBr(isoDate?: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+export function getTodayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function formatIsoTimestampBr(isoTimestamp?: string): string {
+  if (!isoTimestamp) return '—';
+  const dt = new Date(isoTimestamp);
+  if (Number.isNaN(dt.getTime())) return formatDateBr(isoTimestamp.slice(0, 10));
+  const d = String(dt.getDate()).padStart(2, '0');
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const y = dt.getFullYear();
+  return `${d}/${m}/${y}`;
+}
+
 export function getCurrentMonthKey(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -113,7 +133,7 @@ export function getCurrentMonthKey(): string {
 export function getMonthDateRange(monthKey: string): { startDate: string; endDate: string } {
   const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
   if (!match) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayIsoLocal();
     return { startDate: today, endDate: today };
   }
   const year = Number(match[1]);
@@ -165,7 +185,12 @@ export function getGoogleCalendarUrl(cycle: ReadingCycle, clubName: string): str
 export function downloadCycleIcs(cycle: ReadingCycle, clubName: string): void {
   const startCompact = (cycle.meetingDate || '').replace(/-/g, '');
   const endCompact = nextIsoDateCompact(cycle.meetingDate || '');
-  const safe = (v: string) => (v || '').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+  const safe = (v: string) =>
+    (v || '')
+      .replace(/\\/g, '\\\\')
+      .replace(/\n/g, '\\n')
+      .replace(/,/g, '\\,')
+      .replace(/;/g, '\\;');
   const ics = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -188,5 +213,5 @@ export function downloadCycleIcs(cycle: ReadingCycle, clubName: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
