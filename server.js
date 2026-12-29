@@ -495,6 +495,43 @@ app.get('/api/books/search', async (req, res) => {
   return res.json({ books: [] });
 });
 
+app.get('/api/books/pages', async (req, res) => {
+  const rawTitle = String(req.query.title || '').trim();
+  const rawAuthor = String(req.query.author || '').trim();
+  if (!rawTitle) {
+    return res.json({ pages: null });
+  }
+
+  const cleanTitle = rawTitle.replace(/\s*[:(\[][^)\]]*[\])]?\s*$/g, '').trim() || rawTitle;
+  const authorParts = rawAuthor.split(/\s+/).filter(Boolean);
+  const authorLastName = authorParts[authorParts.length - 1] || '';
+
+  const candidateUrls = [
+    `https://openlibrary.org/search.json?title=${encodeURIComponent(rawTitle)}&author=${encodeURIComponent(rawAuthor)}&fields=number_of_pages_median&limit=6`,
+    `https://openlibrary.org/search.json?q=${encodeURIComponent(`${cleanTitle} ${authorLastName}`.trim())}&fields=number_of_pages_median&limit=6`,
+    `https://openlibrary.org/search.json?title=${encodeURIComponent(cleanTitle)}&fields=number_of_pages_median&limit=6`,
+  ];
+
+  for (const url of candidateUrls) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (!r.ok) continue;
+      const data = await r.json();
+      const docs = Array.isArray(data.docs) ? data.docs : [];
+      const found = docs.find(
+        (d) => typeof d.number_of_pages_median === 'number' && d.number_of_pages_median > 0
+      );
+      if (found) {
+        return res.json({ pages: Math.round(found.number_of_pages_median) });
+      }
+    } catch (err) {
+      console.warn('Open Library pages lookup error:', err?.message || err);
+    }
+  }
+
+  return res.json({ pages: null });
+});
+
 app.post('/api/clubs/join', requireAuth, async (req, res) => {
   try {
     const rawCode = String(req.body?.inviteCode || '').trim().toUpperCase();

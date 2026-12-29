@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, Check, RefreshCw, Search, X } from 'lucide-react';
 import { computeMidpointDate, formatMonthLabel } from '../constants/defaultFields';
-import { searchBooks } from '../services/firestoreService';
+import { fetchBookPages, searchBooks } from '../services/firestoreService';
 import type { BookSearchResult, Club, ClubMember, ReadingCycle } from '../types';
 
 interface NewCycleModalProps {
@@ -57,11 +57,11 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
 
   const [startDate, setStartDate] = useState(editingCycle?.startDate || defaultStart);
   const [meetingDate, setMeetingDate] = useState(editingCycle?.meetingDate || defaultMeeting);
-  const [status, setStatus] = useState<ReadingCycle['status']>(editingCycle?.status || 'active');
 
   const [queryText, setQueryText] = useState('');
   const [searching, setSearching] = useState(false);
   const [searchedOnce, setSearchedOnce] = useState(false);
+  const [loadingPages, setLoadingPages] = useState(false);
   const [results, setResults] = useState<BookSearchResult[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +101,25 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
     }, 360);
     return () => clearTimeout(timer);
   }, [queryText]);
+
+  // If editing an older cycle that didn't have page count yet, fetch it automatically
+  useEffect(() => {
+    if (!selectedBook || selectedBook.pages) return;
+    let cancelled = false;
+    setLoadingPages(true);
+    fetchBookPages(selectedBook.title, selectedBook.author)
+      .then((pages) => {
+        if (!cancelled && pages) {
+          setSelectedBook((prev) => (prev ? { ...prev, pages } : prev));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingPages(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBook?.title, selectedBook?.author, selectedBook?.pages]);
 
   function applyBookResult(book: BookSearchResult) {
     setSelectedBook({
@@ -148,7 +167,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           startDate,
           midPeriodDate: computeMidpointDate(startDate, meetingDate),
           meetingDate,
-          status,
+          status: editingCycle?.status || 'active',
           createdBy: editingCycle?.createdBy || currentUserId,
         },
         editingCycle?.id
@@ -208,7 +227,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 </button>
               </div>
               <p className="field-helper" style={{ marginTop: 6 }}>
-                Os dados do livro (título, autor, capa e sinopse) são preenchidos automaticamente.
+                Os dados do livro (título, autor, capa, páginas e sinopse) são preenchidos automaticamente.
               </p>
 
               {results.length > 0 && (
@@ -266,9 +285,16 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                   />
                 ) : null}
                 <div style={{ minWidth: 0 }}>
-                  <span className="badge badge-success" style={{ marginBottom: 6 }}>
-                    <Check size={11} /> Livro selecionado
-                  </span>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                    <span className="badge badge-success">
+                      <Check size={11} /> Livro selecionado
+                    </span>
+                    {loadingPages ? (
+                      <span className="badge">Buscando páginas...</span>
+                    ) : selectedBook.pages ? (
+                      <span className="badge badge-accent">{selectedBook.pages} páginas</span>
+                    ) : null}
+                  </div>
                   <strong className="serif" style={{ display: 'block', fontSize: '1.12rem' }}>
                     {selectedBook.title}
                   </strong>
@@ -377,24 +403,6 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 />
               </div>
             </div>
-
-            {editingCycle && (
-              <div className="field-group" style={{ marginTop: 12 }}>
-                <label className="field-label" htmlFor="cycle-status">
-                  Situação do ciclo
-                </label>
-                <select
-                  id="cycle-status"
-                  className="select"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as ReadingCycle['status'])}
-                >
-                  <option value="active">Leitura em andamento (Mês atual)</option>
-                  <option value="upcoming">Próxima leitura agendada</option>
-                  <option value="completed">Ciclo encerrado (Arquivo)</option>
-                </select>
-              </div>
-            )}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
@@ -405,7 +413,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
               type="submit"
               id="cycle-save-btn"
               className="btn btn-primary"
-              disabled={saving || !selectedBook}
+              disabled={saving || !selectedBook || loadingPages}
             >
               {saving ? 'Salvando...' : editingCycle ? 'Salvar alterações' : 'Iniciar ciclo mensal'}
             </button>

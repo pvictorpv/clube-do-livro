@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
   Trash2,
   Unlock,
   User,
+  X,
 } from 'lucide-react';
 import {
   downloadCycleIcs,
@@ -43,6 +45,7 @@ interface CurrentBookViewProps {
   onOpenNewCycle: () => void;
   onEditCycle: (cycle: ReadingCycle) => void;
   onCompleteCycle: (cycle: ReadingCycle) => Promise<void>;
+  onDeleteCycle: (cycle: ReadingCycle, entryIds: string[]) => Promise<void>;
   onSaveEntry: (payload: {
     values: Record<string, FieldValue>;
     stage: 'mid_period' | 'final_review';
@@ -56,10 +59,12 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   entries,
   members,
   currentUserId,
+  currentMemberName,
   isAdmin,
   onOpenNewCycle,
   onEditCycle,
   onCompleteCycle,
+  onDeleteCycle,
   onSaveEntry,
 }) => {
   const reviewFields = useMemo(
@@ -82,6 +87,10 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
   const [formValues, setFormValues] = useState<Record<string, FieldValue>>({});
   const [saving, setSaving] = useState(false);
+  const [closingCycle, setClosingCycle] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState('');
+  const [deletingCycle, setDeletingCycle] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(
     null
   );
@@ -130,7 +139,14 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     );
   }
 
-  const finalContributors = cycleEntries.filter((e) => e.hasFinalSubmission);
+  const finalContributors = cycleEntries.filter((e) => e.hasFinalSubmission && Number(e.rating) > 0);
+  const finishedUserIds = new Set(finalContributors.map((e) => e.userId));
+  const pendingReaders = members.filter((m) => !m.userId || !finishedUserIds.has(m.userId));
+  const allMembersFinished = members.length > 0 && pendingReaders.length === 0;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const isBeforeMeeting = Boolean(cycle.meetingDate && todayIso < cycle.meetingDate);
+  const canCloseCycle = !isBeforeMeeting || allMembersFinished;
+
   const averageRating =
     finalContributors.length > 0
       ? (
@@ -141,6 +157,11 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
   const isUnlocked =
     !club.spoilerLock || cycle.status === 'completed' || Boolean(myEntry?.hasFinalSubmission);
+
+  const normalizedTargetName = currentMemberName.trim().toLowerCase();
+  const isDeleteNameMatched =
+    normalizedTargetName.length > 0 &&
+    deleteConfirmName.trim().toLowerCase() === normalizedTargetName;
 
   function setFieldValue(key: string, val: FieldValue) {
     setFormValues((prev) => ({ ...prev, [key]: val }));
@@ -162,6 +183,44 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     const current = Array.isArray(formValues[key]) ? [...(formValues[key] as QuoteItem[])] : [];
     const next = current.filter((_, i) => i !== idx);
     setFieldValue(key, next.length > 0 ? next : [{ text: '', page: '' }]);
+  }
+
+  async function handleCompleteClick() {
+    if (!cycle || !canCloseCycle) return;
+    setClosingCycle(true);
+    setFeedback(null);
+    try {
+      await onCompleteCycle(cycle);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível encerrar o ciclo.',
+      });
+    } finally {
+      setClosingCycle(false);
+    }
+  }
+
+  async function handleConfirmDelete(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cycle || !isDeleteNameMatched) return;
+    setDeletingCycle(true);
+    setFeedback(null);
+    try {
+      await onDeleteCycle(
+        cycle,
+        cycleEntries.map((entry) => entry.id)
+      );
+      setShowDeleteModal(false);
+      setDeleteConfirmName('');
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Não foi possível excluir o livro do mês.',
+      });
+    } finally {
+      setDeletingCycle(false);
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -243,13 +302,32 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               {cycle.status === 'active' && (
                 <button
                   type="button"
+                  id="complete-cycle-btn"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => onCompleteCycle(cycle)}
+                  disabled={!canCloseCycle || closingCycle}
+                  onClick={handleCompleteClick}
+                  title={
+                    canCloseCycle
+                      ? 'Encerrar este ciclo mensal'
+                      : `Para encerrar antecipadamente, falta a avaliação de: ${formatNameListPt(pendingReaders.map((m) => m.name))}`
+                  }
                 >
                   <CheckCircle2 size={14} />
-                  <span>Encerrar mês</span>
+                  <span>{closingCycle ? 'Encerrando...' : 'Encerrar ciclo'}</span>
                 </button>
               )}
+              <button
+                type="button"
+                id="delete-cycle-btn"
+                className="btn btn-danger-ghost btn-sm"
+                onClick={() => {
+                  setDeleteConfirmName('');
+                  setShowDeleteModal(true);
+                }}
+              >
+                <Trash2 size={14} />
+                <span>Excluir livro</span>
+              </button>
               <button
                 type="button"
                 id="new-cycle-btn"
@@ -263,6 +341,16 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           )}
         </div>
       </div>
+
+      {isAdmin && cycle.status === 'active' && isBeforeMeeting && !allMembersFinished && (
+        <div className="alert alert-info" style={{ marginBottom: 18 }}>
+          <span>
+            O encerramento antecipado só é liberado quando todos os membros finalizarem a leitura e
+            enviarem nota e avaliação. Ainda faltam:{' '}
+            <strong>{formatNameListPt(pendingReaders.map((m) => m.name))}</strong>.
+          </span>
+        </div>
+      )}
 
       {/* Book Catalog Hero */}
       <article className="card">
@@ -641,6 +729,88 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           )}
         </section>
       </div>
+
+      {showDeleteModal && isAdmin && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão do livro do mês"
+        >
+          <div className="modal-panel" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow" style={{ color: 'var(--danger)' }}>
+                  Ação Irreversível
+                </span>
+                <h2>Excluir livro do mês?</h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShowDeleteModal(false)}
+                aria-label="Fechar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form className="form-stack" onSubmit={handleConfirmDelete}>
+              <div className="alert alert-error">
+                <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                <div>
+                  Você tem certeza que deseja excluir <strong>“{cycle.bookTitle}”</strong> (
+                  {cycle.monthLabel})? Todas as avaliações e passagens registradas neste ciclo
+                  também serão removidas permanentemente.
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="delete-confirm-name">
+                  Digite seu nome ({currentMemberName}) para confirmar
+                </label>
+                <input
+                  id="delete-confirm-name"
+                  className="input"
+                  placeholder={currentMemberName}
+                  value={deleteConfirmName}
+                  onChange={(e) => setDeleteConfirmName(e.target.value)}
+                  autoComplete="off"
+                  required
+                />
+                <p className="field-helper">
+                  A exclusão só é liberada quando o nome digitado corresponde a{' '}
+                  <strong>{currentMemberName}</strong>.
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowDeleteModal(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  id="confirm-delete-cycle-btn"
+                  className="btn btn-primary"
+                  style={{
+                    background: 'var(--danger)',
+                    borderColor: 'var(--danger)',
+                    color: '#FDFBF7',
+                  }}
+                  disabled={!isDeleteNameMatched || deletingCycle}
+                >
+                  <Trash2 size={14} />
+                  <span>{deletingCycle ? 'Excluindo...' : 'Confirmar exclusão'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

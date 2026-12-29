@@ -12,6 +12,7 @@ import {
 import {
   createClub,
   deleteOrArchiveClubField,
+  deleteReadingCycle,
   ensureUserProfile,
   inviteClubMember,
   joinClubByCode,
@@ -489,6 +490,10 @@ export function App() {
                   }}
                   onCompleteCycle={async (c) => {
                     await updateCycleStatus(c.id, 'completed');
+                  }}
+                  onDeleteCycle={async (c, entryIds) => {
+                    await deleteReadingCycle(c.id, entryIds);
+                    setSelectedCycleId(null);
                   }}
                   onSaveEntry={handleSaveEntry}
                 />

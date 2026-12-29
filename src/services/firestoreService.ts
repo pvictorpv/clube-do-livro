@@ -485,6 +485,22 @@ export async function updateCycleStatus(
   }
 }
 
+export async function deleteReadingCycle(
+  cycleId: string,
+  cycleEntryIds: string[]
+): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    for (const entryId of cycleEntryIds) {
+      batch.delete(doc(db, 'entries', entryId));
+    }
+    batch.delete(doc(db, 'cycles', cycleId));
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `cycles/${cycleId}`);
+  }
+}
+
 export async function saveMemberEntry(input: {
   clubId: string;
   cycleId: string;
@@ -553,6 +569,19 @@ export async function searchBooks(q: string): Promise<BookSearchResult[]> {
   if (!res.ok) return [];
   const data = await res.json();
   return Array.isArray(data.books) ? data.books : [];
+}
+
+export async function fetchBookPages(title: string, author: string): Promise<number | null> {
+  try {
+    const res = await fetch(
+      `/api/books/pages?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}`
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data.pages === 'number' && data.pages > 0 ? data.pages : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchReminderPreview(
