@@ -1070,6 +1070,7 @@ h3,
 .welcome-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
   gap: 18px;
   margin-top: 30px;
   text-align: left;
@@ -1148,22 +1149,24 @@ h3,
 
 /* Swatch selector */
 .swatch-row {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .swatch-btn {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 9px 12px;
+  min-height: 40px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--bg-paper);
   color: var(--ink);
-  font-size: 0.82rem;
+  font-size: 0.83rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .swatch-btn.active {
@@ -1224,5 +1227,27 @@ h3,
   .ledger-row {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .input,
+  .select {
+    min-height: 44px;
+  }
+
+  .btn {
+    min-height: 44px;
+  }
+
+  .btn-sm {
+    min-height: 40px;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .swatch-btn {
+    min-height: 44px;
   }
 }

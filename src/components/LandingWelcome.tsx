@@ -152,7 +152,8 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
           <form className="form-stack" onSubmit={handleCreateSubmit}>
             <div className="field-group">
               <label className="field-label" htmlFor="create-club-name">
-                Nome do clube
+                <span>Nome do clube</span>
+                <span className="field-required">Obrigatório</span>
               </label>
               <input
                 id="create-club-name"
@@ -181,11 +182,12 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
 
             <div className="field-group">
               <span className="field-label">Cor da encadernação</span>
-              <div className="swatch-row">
+              <div className="swatch-row" role="group" aria-label="Cor da encadernação">
                 {(Object.keys(ACCENT_THEMES) as AccentTheme[]).map((key) => (
                   <button
                     key={key}
                     type="button"
+                    aria-pressed={accentTheme === key}
                     className={`swatch-btn ${accentTheme === key ? 'active' : ''}`}
                     onClick={() => setAccentTheme(key)}
                   >
@@ -201,13 +203,13 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
 
             <div className="field-group">
               <label className="field-label" htmlFor="create-club-email">
-                <Mail size={14} /> Seu e-mail para lembretes
+                <Mail size={14} /> E-mail para lembretes (opcional)
               </label>
               <input
                 id="create-club-email"
                 type="email"
                 className="input"
-                placeholder="voce@email.com (opcional se usar o do Google)"
+                placeholder="Usa o e-mail da sua conta Google se ficar vazio"
                 value={creatorEmail}
                 onChange={(e) => setCreatorEmail(e.target.value)}
                 maxLength={160}
@@ -261,7 +263,8 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
           <form className="form-stack" onSubmit={handleJoinSubmit}>
             <div className="field-group">
               <label className="field-label" htmlFor="join-club-code">
-                Código de convite do clube
+                <span>Código de convite do clube</span>
+                <span className="field-required">Obrigatório</span>
               </label>
               <input
                 id="join-club-code"
@@ -276,12 +279,12 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
 
             <div className="field-group">
               <label className="field-label" htmlFor="join-club-name">
-                Como prefere ser chamado(a)
+                Como prefere ser chamado(a) (opcional)
               </label>
               <input
                 id="join-club-name"
                 className="input"
-                placeholder="Ex.: Tia Cláudia, Pedro..."
+                placeholder="Usa o nome da conta Google se ficar vazio"
                 value={joinName}
                 onChange={(e) => setJoinName(e.target.value)}
                 maxLength={80}
@@ -290,13 +293,13 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
 
             <div className="field-group">
               <label className="field-label" htmlFor="join-club-email">
-                <Mail size={14} /> E-mail para lembretes do clube
+                <Mail size={14} /> E-mail para lembretes (opcional)
               </label>
               <input
                 id="join-club-email"
                 type="email"
                 className="input"
-                placeholder="seuemail@exemplo.com"
+                placeholder="Usa o e-mail da conta Google se ficar vazio"
                 value={joinEmail}
                 onChange={(e) => setJoinEmail(e.target.value)}
                 maxLength={160}

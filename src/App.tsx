@@ -381,6 +381,7 @@ export function App() {
         onGoHome={() => {
           setSelectedCycleId(null);
           setActiveTab('book');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         userProfile={userProfile}
         isSignedIn={Boolean(authUser)}

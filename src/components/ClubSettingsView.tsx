@@ -440,11 +440,12 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
 
             <div className="field-group">
               <span className="field-label">Cor da encadernação</span>
-              <div className="swatch-row">
+              <div className="swatch-row" role="group" aria-label="Cor da encadernação">
                 {(Object.keys(ACCENT_THEMES) as AccentTheme[]).map((key) => (
                   <button
                     key={key}
                     type="button"
+                    aria-pressed={accentTheme === key}
                     className={`swatch-btn ${accentTheme === key ? 'active' : ''}`}
                     onClick={() => setAccentTheme(key)}
                   >
