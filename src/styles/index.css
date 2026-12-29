@@ -1391,21 +1391,21 @@ select:focus-visible {
     flex-wrap: wrap;
     padding: 10px 14px;
     min-height: auto;
-    gap: 10px;
+    gap: 8px;
   }
 
   .brand-mark {
     min-height: 44px;
-    gap: 10px;
+    gap: 9px;
   }
 
   .brand-emblem {
-    width: 38px;
-    height: 38px;
+    width: 36px;
+    height: 36px;
   }
 
   .brand-title {
-    font-size: 1.24rem;
+    font-size: 1.18rem;
   }
 
   .brand-group {
@@ -1431,13 +1431,22 @@ select:focus-visible {
   }
 
   .topbar-cta {
-    padding: 8px 13px;
-    font-size: 0.82rem;
+    padding: 8px 14px;
+    font-size: 0.84rem;
   }
 
   .profile-chip {
     min-height: 44px;
   }
+}
+
+@media (max-width: 480px) {
+  .hide-xs {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
 
   .catalog-header {
     flex-direction: column;

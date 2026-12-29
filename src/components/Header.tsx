@@ -120,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
               className="btn btn-primary btn-sm topbar-cta"
               onClick={onSignIn}
             >
-              Entrar com Google
+              Entrar<span className="hide-xs"> com Google</span>
             </button>
           )}
         </div>
