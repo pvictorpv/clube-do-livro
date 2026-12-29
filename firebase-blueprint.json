@@ -1,0 +1,201 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private authenticated user profile with reminder email preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "reminderEmail": { "type": "string", "maxLength": 160 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "remindersEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["uid", "displayName", "email", "reminderEmail", "remindersEnabled", "updatedAt"]
+    },
+    "Club": {
+      "title": "Book Club",
+      "description": "A multi-tenant book club with members, admins, rotation order, and settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 400 },
+        "inviteCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9-]{4,24}$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "adminIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "memberIds": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "rotationOrder": { "type": "array", "items": { "type": "string", "maxLength": 128 } },
+        "currentRotationIndex": { "type": "number" },
+        "spoilerLock": { "type": "boolean" },
+        "midPeriodReminderEnabled": { "type": "boolean" },
+        "deadlineReminderDaysBefore": { "type": "number" },
+        "accentTheme": { "type": "string", "maxLength": 24 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "inviteCode", "ownerId", "adminIds", "memberIds", "rotationOrder", "spoilerLock", "createdAt", "updatedAt"]
+    },
+    "ClubMember": {
+      "title": "Club Member (PII-free directory)",
+      "description": "Non-PII membership record visible to club members for rotation and attribution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "clubId": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "pattern": "^(admin|member)$" },
+        "status": { "type": "string", "pattern": "^(active|invited)$" },
+        "remindersEnabled": { "type": "boolean" },
+        "joinedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "name", "role", "status", "remindersEnabled", "joinedAt"]
+    },
+    "ClubMemberContact": {
+      "title": "Club Member Private Contact",
+      "description": "Private contact info (reminder email and optional WhatsApp) accessible only to club admins and the member themselves.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "clubId": { "type": "string", "maxLength": 80 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "email", "updatedAt"]
+    },
+    "ClubField": {
+      "title": "Club Custom Field",
+      "description": "Configurable form field for a club's reading cycle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "clubId": { "type": "string", "maxLength": 80 },
+        "key": { "type": "string", "maxLength": 48, "pattern": "^[a-z0-9_]+$" },
+        "label": { "type": "string", "maxLength": 80 },
+        "helperText": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "pattern": "^(rating|textarea|text|quotes|select|boolean)$" },
+        "stage": { "type": "string", "pattern": "^(mid_period|final_review)$" },
+        "required": { "type": "boolean" },
+        "spoilerProtected": { "type": "boolean" },
+        "options": { "type": "array", "items": { "type": "string", "maxLength": 80 } },
+        "order": { "type": "number" },
+        "archived": { "type": "boolean" },
+        "isCore": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "key", "label", "type", "stage", "required", "spoilerProtected", "order", "archived"]
+    },
+    "ReadingCycle": {
+      "title": "Monthly Reading Cycle",
+      "description": "A club's monthly book selection, chooser, and scheduled discussion meeting.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "clubId": { "type": "string", "maxLength": 80 },
+        "monthKey": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "monthLabel": { "type": "string", "maxLength": 40 },
+        "chooserMemberId": { "type": "string", "maxLength": 160 },
+        "chooserName": { "type": "string", "maxLength": 80 },
+        "bookTitle": { "type": "string", "maxLength": 160 },
+        "bookAuthor": { "type": "string", "maxLength": 120 },
+        "bookCoverUrl": { "type": "string", "maxLength": 600 },
+        "bookSynopsis": { "type": "string", "maxLength": 2000 },
+        "bookPages": { "type": "number" },
+        "bookPublishedYear": { "type": "string", "maxLength": 10 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "midPeriodDate": { "type": "string", "maxLength": 20 },
+        "meetingDate": { "type": "string", "maxLength": 20 },
+        "meetingTime": { "type": "string", "maxLength": 10 },
+        "meetingLocation": { "type": "string", "maxLength": 240 },
+        "meetingNotes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "pattern": "^(active|completed|upcoming)$" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "monthKey", "monthLabel", "chooserName", "bookTitle", "bookAuthor", "startDate", "midPeriodDate", "meetingDate", "status", "createdBy", "createdAt"]
+    },
+    "MemberEntry": {
+      "title": "Member Book Entry",
+      "description": "A member's mid-period impressions and/or final review for a cycle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 240 },
+        "clubId": { "type": "string", "maxLength": 80 },
+        "cycleId": { "type": "string", "maxLength": 120 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" },
+        "values": { "type": "object" },
+        "hasMidPeriodSubmission": { "type": "boolean" },
+        "hasFinalSubmission": { "type": "boolean" },
+        "midPeriodSubmittedAt": { "type": "string", "maxLength": 40 },
+        "finalSubmittedAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "cycleId", "userId", "memberName", "hasMidPeriodSubmission", "hasFinalSubmission", "updatedAt"]
+    },
+    "ReminderLog": {
+      "title": "Reminder Dispatch Log",
+      "description": "Server-written log of mid-period and pre-deadline email reminders (admin read-only).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 240 },
+        "clubId": { "type": "string", "maxLength": 80 },
+        "cycleId": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "pattern": "^(mid_period|deadline)$" },
+        "recipientName": { "type": "string", "maxLength": 80 },
+        "recipientEmail": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "contributorsSummary": { "type": "string", "maxLength": 500 },
+        "deliveryMode": { "type": "string", "pattern": "^(smtp|brevo|preview)$" },
+        "status": { "type": "string", "pattern": "^(sent|preview|failed)$" },
+        "errorMessage": { "type": "string", "maxLength": 300 },
+        "sentAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "cycleId", "type", "recipientName", "recipientEmail", "status", "sentAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": "UserProfile",
+      "description": "Private user profile and reminder email settings."
+    },
+    "/clubs/{clubId}": {
+      "schema": "Club",
+      "description": "Book club workspaces with memberIds, adminIds, invite code, and rotation order."
+    },
+    "/clubMembers/{membershipId}": {
+      "schema": "ClubMember",
+      "description": "PII-free club member directory visible to club members."
+    },
+    "/clubMemberContacts/{membershipId}": {
+      "schema": "ClubMemberContact",
+      "description": "Private member reminder email and phone accessible only to club admins and the member themselves."
+    },
+    "/clubFields/{fieldId}": {
+      "schema": "ClubField",
+      "description": "Configurable reading form fields per club."
+    },
+    "/cycles/{cycleId}": {
+      "schema": "ReadingCycle",
+      "description": "Monthly book selections and scheduled discussion meetings."
+    },
+    "/entries/{entryId}": {
+      "schema": "MemberEntry",
+      "description": "Member mid-period notes and final book reviews."
+    },
+    "/reminderLogs/{logId}": {
+      "schema": "ReminderLog",
+      "description": "Server-written dispatch log preventing duplicate reminders."
+    }
+  }
+}

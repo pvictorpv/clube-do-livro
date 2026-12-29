@@ -1,0 +1,603 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { BookOpen, Library, Mail, Settings, Users } from 'lucide-react';
+import {
+  auth,
+  getStandaloneBrowserUrl,
+  isEmbeddedPreview,
+  POPUP_FALLBACK_CODES,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
+import {
+  createClub,
+  deleteOrArchiveClubField,
+  ensureUserProfile,
+  inviteClubMember,
+  joinClubByCode,
+  removeClubMember,
+  saveClubField,
+  saveMemberEntry,
+  saveReadingCycle,
+  subscribeClubContacts,
+  subscribeClubData,
+  subscribeUserClubs,
+  subscribeUserProfile,
+  updateClubMember,
+  updateClubSettings,
+  updateCycleStatus,
+  updateUserProfile,
+} from './services/firestoreService';
+import type {
+  AccentTheme,
+  Club,
+  ClubField,
+  ClubMember,
+  FieldValue,
+  MemberEntry,
+  ReadingCycle,
+  UserProfile,
+} from './types';
+import { Header } from './components/Header';
+import { LandingWelcome } from './components/LandingWelcome';
+import { CurrentBookView } from './components/CurrentBookView';
+import { RotationView } from './components/RotationView';
+import { ArchiveStatsView } from './components/ArchiveStatsView';
+import { RemindersView } from './components/RemindersView';
+import { ClubSettingsView } from './components/ClubSettingsView';
+import { NewCycleModal } from './components/NewCycleModal';
+import { ProfileModal } from './components/ProfileModal';
+
+type TabKey = 'book' | 'rotation' | 'archive' | 'reminders' | 'settings';
+
+export function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const attr = document.documentElement.getAttribute('data-theme');
+    return attr === 'dark' ? 'dark' : 'light';
+  });
+
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+
+  const [clubs, setClubs] = useState<Club[]>([]);
+  const [clubsLoaded, setClubsLoaded] = useState(false);
+  const [activeClubId, setActiveClubId] = useState<string | null>(null);
+
+  const [rawMembers, setRawMembers] = useState<ClubMember[]>([]);
+  const [memberContacts, setMemberContacts] = useState<
+    Record<string, { email: string; phone?: string }>
+  >({});
+  const [fields, setFields] = useState<ClubField[]>([]);
+  const [cycles, setCycles] = useState<ReadingCycle[]>([]);
+  const [entries, setEntries] = useState<MemberEntry[]>([]);
+
+  const [activeTab, setActiveTab] = useState<TabKey>('book');
+  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(null);
+
+  const [showClubModal, setShowClubModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [showCycleModal, setShowCycleModal] = useState(false);
+  const [editingCycle, setEditingCycle] = useState<ReadingCycle | null>(null);
+
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
+
+  // Sync light/dark theme attribute
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('exlibris-theme', theme);
+    } catch {
+      // ignore storage failure
+    }
+  }, [theme]);
+
+  const activeClub = useMemo(
+    () => clubs.find((c) => c.id === activeClubId) || clubs[0] || null,
+    [clubs, activeClubId]
+  );
+
+  // Sync club spine accent theme
+  useEffect(() => {
+    const accent = activeClub?.accentTheme || 'oxblood';
+    document.documentElement.setAttribute('data-accent', accent);
+  }, [activeClub?.accentTheme]);
+
+  // Auth listener + gated Firestore subscriptions
+  useEffect(() => {
+    let unsubProfile: (() => void) | null = null;
+    let unsubClubs: (() => void) | null = null;
+
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      unsubProfile?.();
+      unsubClubs?.();
+      unsubProfile = null;
+      unsubClubs = null;
+
+      setAuthUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        setUserProfile(null);
+        setClubs([]);
+        setClubsLoaded(false);
+        setActiveClubId(null);
+        return;
+      }
+
+      try {
+        await ensureUserProfile(user.uid, {
+          displayName: user.displayName || user.email?.split('@')[0] || 'Leitor(a)',
+          email: user.email || '',
+          photoURL: user.photoURL || '',
+        });
+      } catch (err) {
+        console.error('Failed to ensure profile:', err);
+      }
+
+      unsubProfile = subscribeUserProfile(user.uid, (p) => setUserProfile(p));
+      unsubClubs = subscribeUserClubs(user.uid, (list) => {
+        setClubs(list);
+        setClubsLoaded(true);
+        setActiveClubId((prev) => {
+          if (prev && list.some((c) => c.id === prev)) return prev;
+          return list[0]?.id || null;
+        });
+      });
+    });
+
+    return () => {
+      unsubAuth();
+      unsubProfile?.();
+      unsubClubs?.();
+    };
+  }, []);
+
+  const isAdmin = Boolean(
+    authUser &&
+      activeClub &&
+      Array.isArray(activeClub.adminIds) &&
+      activeClub.adminIds.includes(authUser.uid)
+  );
+
+  // Active club real-time subscriptions (strictly gated on authUser)
+  useEffect(() => {
+    if (!authUser || !activeClub?.id) {
+      setRawMembers([]);
+      setMemberContacts({});
+      setFields([]);
+      setCycles([]);
+      setEntries([]);
+      return;
+    }
+
+    const unsub = subscribeClubData(activeClub.id, {
+      onMembers: setRawMembers,
+      onFields: setFields,
+      onCycles: setCycles,
+      onEntries: setEntries,
+    });
+
+    return () => unsub();
+  }, [authUser, activeClub?.id]);
+
+  // Admin-only subscription to private member contact info (email/phone)
+  useEffect(() => {
+    if (!authUser || !activeClub?.id || !isAdmin) {
+      setMemberContacts({});
+      return;
+    }
+    return subscribeClubContacts(activeClub.id, setMemberContacts);
+  }, [authUser, activeClub?.id, isAdmin]);
+
+  const members = useMemo(
+    () =>
+      rawMembers.map((m) => ({
+        ...m,
+        email: memberContacts[m.id]?.email,
+        phone: memberContacts[m.id]?.phone,
+      })),
+    [rawMembers, memberContacts]
+  );
+
+  // Keep selectedCycleId pointed to active cycle when switching clubs
+  useEffect(() => {
+    setSelectedCycleId(null);
+  }, [activeClub?.id]);
+
+  const currentCycle = useMemo(() => {
+    if (selectedCycleId) {
+      const found = cycles.find((c) => c.id === selectedCycleId);
+      if (found) return found;
+    }
+    return cycles.find((c) => c.status === 'active') || cycles[0] || null;
+  }, [cycles, selectedCycleId]);
+
+  const currentMember = useMemo(
+    () => members.find((m) => m.userId === authUser?.uid) || null,
+    [members, authUser?.uid]
+  );
+
+  const suggestedChooser = useMemo(() => {
+    if (!activeClub || members.length === 0) return null;
+    const order = activeClub.rotationOrder || [];
+    const idx = order.length > 0 ? (activeClub.currentRotationIndex || 0) % order.length : 0;
+    const key = order[idx];
+    return members.find((m) => m.userId === key || m.id === key) || members[0];
+  }, [activeClub, members]);
+
+  async function ensureSignedIn(): Promise<User> {
+    if (auth.currentUser) return auth.currentUser;
+    setAuthNotice(null);
+    setShowOpenInBrowser(false);
+    try {
+      const user = await signInWithGoogle();
+      return user;
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (isEmbeddedPreview() || POPUP_FALLBACK_CODES.has(code)) {
+        setShowOpenInBrowser(true);
+        setAuthNotice(
+          'O popup de login com Google foi bloqueado ou está em uma janela embutida. Abra o app em uma aba do navegador para entrar.'
+        );
+      } else {
+        setAuthNotice(
+          err instanceof Error ? err.message : 'Não foi possível concluir o login com Google.'
+        );
+      }
+      throw err;
+    }
+  }
+
+  async function handleHeaderSignIn() {
+    try {
+      await ensureSignedIn();
+    } catch {
+      // handled via authNotice
+    }
+  }
+
+  async function handleCreateClub(payload: {
+    name: string;
+    description: string;
+    accentTheme: AccentTheme;
+    reminderEmail: string;
+    displayName: string;
+  }) {
+    const user = await ensureSignedIn();
+    const finalName = payload.displayName || userProfile?.displayName || user.displayName || 'Administrador';
+    const finalEmail = (payload.reminderEmail || userProfile?.reminderEmail || user.email || '').toLowerCase();
+
+    await ensureUserProfile(user.uid, {
+      displayName: finalName,
+      email: user.email || finalEmail,
+      photoURL: user.photoURL || '',
+    });
+    if (payload.reminderEmail || payload.displayName) {
+      await updateUserProfile(user.uid, {
+        displayName: finalName,
+        reminderEmail: finalEmail,
+      });
+    }
+
+    const newClubId = await createClub({
+      name: payload.name,
+      description: payload.description,
+      accentTheme: payload.accentTheme,
+      creatorUid: user.uid,
+      creatorName: finalName,
+      creatorEmail: finalEmail,
+    });
+    setActiveClubId(newClubId);
+    setActiveTab('book');
+  }
+
+  async function handleJoinClub(payload: {
+    inviteCode: string;
+    displayName: string;
+    reminderEmail: string;
+  }) {
+    const user = await ensureSignedIn();
+    const finalName = payload.displayName || userProfile?.displayName || user.displayName || 'Membro';
+    const finalEmail = (payload.reminderEmail || userProfile?.reminderEmail || user.email || '').toLowerCase();
+    const joined = await joinClubByCode({
+      inviteCode: payload.inviteCode,
+      displayName: finalName,
+      reminderEmail: finalEmail,
+    });
+    setActiveClubId(joined.clubId);
+    setActiveTab('book');
+  }
+
+  async function handleSaveProfile(updates: {
+    displayName: string;
+    reminderEmail: string;
+    remindersEnabled: boolean;
+  }) {
+    if (!authUser) return;
+    await updateUserProfile(authUser.uid, updates);
+    if (activeClub && currentMember) {
+      await updateClubMember(activeClub, currentMember, {
+        name: updates.displayName,
+        email: updates.reminderEmail,
+        remindersEnabled: updates.remindersEnabled,
+      });
+    }
+  }
+
+  async function handleSaveCycle(
+    payload: Omit<ReadingCycle, 'id' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) {
+    if (!activeClub) return;
+    const activeBefore = cycles.find((c) => c.status === 'active');
+    const savedId = await saveReadingCycle(payload, existingId, activeBefore?.id);
+    setSelectedCycleId(savedId);
+
+    // Advance rotation index when creating a brand new cycle
+    if (!existingId && activeClub.rotationOrder.length > 0) {
+      const nextIndex = ((activeClub.currentRotationIndex || 0) + 1) % activeClub.rotationOrder.length;
+      await updateClubSettings(activeClub.id, { currentRotationIndex: nextIndex });
+    }
+  }
+
+  async function handleSaveEntry(payload: {
+    values: Record<string, FieldValue>;
+    stage: 'mid_period' | 'final_review';
+  }) {
+    if (!authUser || !activeClub || !currentCycle) return;
+    const existing = entries.find(
+      (e) => e.cycleId === currentCycle.id && e.userId === authUser.uid
+    );
+    await saveMemberEntry({
+      clubId: activeClub.id,
+      cycleId: currentCycle.id,
+      userId: authUser.uid,
+      memberName:
+        currentMember?.name || userProfile?.displayName || authUser.displayName || 'Leitor(a)',
+      values: payload.values,
+      stage: payload.stage,
+      existing,
+    });
+  }
+
+  const standaloneUrl = getStandaloneBrowserUrl();
+
+  return (
+    <div className="app-shell">
+      <Header
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        clubs={clubs}
+        activeClubId={activeClub?.id || null}
+        onSelectClub={(id) => {
+          setActiveClubId(id);
+          setActiveTab('book');
+        }}
+        onOpenNewClub={() => setShowClubModal(true)}
+        onOpenProfile={() => setShowProfileModal(true)}
+        onSignIn={handleHeaderSignIn}
+        onGoHome={() => {
+          setSelectedCycleId(null);
+          setActiveTab('book');
+        }}
+        userProfile={userProfile}
+        isSignedIn={Boolean(authUser)}
+      />
+
+      {authUser && activeClub && (
+        <nav className="nav-bar" aria-label="Seções do clube">
+          <div className="container">
+            <div className="nav-tabs">
+              <button
+                type="button"
+                id="tab-book"
+                className={`nav-tab ${activeTab === 'book' ? 'active' : ''}`}
+                onClick={() => setActiveTab('book')}
+              >
+                <BookOpen size={15} />
+                <span>Livro do Mês</span>
+              </button>
+              <button
+                type="button"
+                id="tab-rotation"
+                className={`nav-tab ${activeTab === 'rotation' ? 'active' : ''}`}
+                onClick={() => setActiveTab('rotation')}
+              >
+                <Users size={15} />
+                <span>Rodízio ({members.length})</span>
+              </button>
+              <button
+                type="button"
+                id="tab-archive"
+                className={`nav-tab ${activeTab === 'archive' ? 'active' : ''}`}
+                onClick={() => setActiveTab('archive')}
+              >
+                <Library size={15} />
+                <span>Acervo & Ranking</span>
+              </button>
+              {isAdmin && (
+                <>
+                  <button
+                    type="button"
+                    id="tab-reminders"
+                    className={`nav-tab ${activeTab === 'reminders' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('reminders')}
+                  >
+                    <Mail size={15} />
+                    <span>Lembretes</span>
+                  </button>
+                  <button
+                    type="button"
+                    id="tab-settings"
+                    className={`nav-tab ${activeTab === 'settings' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('settings')}
+                  >
+                    <Settings size={15} />
+                    <span>Configurações</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </nav>
+      )}
+
+      <main className="main-content">
+        <div className="container">
+          {!authReady ? (
+            <div className="card" style={{ textAlign: 'center', padding: 40 }}>
+              <span className="muted">Abrindo a biblioteca...</span>
+            </div>
+          ) : !authUser || (clubsLoaded && !activeClub) ? (
+            <LandingWelcome
+              isSignedIn={Boolean(authUser)}
+              userProfile={userProfile}
+              authNotice={authNotice}
+              showOpenInBrowserLink={showOpenInBrowser}
+              standaloneUrl={standaloneUrl}
+              onCreateClub={handleCreateClub}
+              onJoinClub={handleJoinClub}
+            />
+          ) : !activeClub ? (
+            <div className="card" style={{ textAlign: 'center', padding: 40 }}>
+              <span className="muted">Carregando seus clubes...</span>
+            </div>
+          ) : (
+            <>
+              {activeTab === 'book' && (
+                <CurrentBookView
+                  club={activeClub}
+                  cycle={currentCycle}
+                  fields={fields}
+                  entries={entries}
+                  members={members}
+                  currentUserId={authUser.uid}
+                  currentMemberName={
+                    currentMember?.name || userProfile?.displayName || authUser.displayName || 'Membro'
+                  }
+                  isAdmin={isAdmin}
+                  onOpenNewCycle={() => {
+                    setEditingCycle(null);
+                    setShowCycleModal(true);
+                  }}
+                  onEditCycle={(c) => {
+                    setEditingCycle(c);
+                    setShowCycleModal(true);
+                  }}
+                  onCompleteCycle={async (c) => {
+                    await updateCycleStatus(c.id, 'completed');
+                  }}
+                  onSaveEntry={handleSaveEntry}
+                />
+              )}
+
+              {activeTab === 'rotation' && (
+                <RotationView
+                  club={activeClub}
+                  members={members}
+                  isAdmin={isAdmin}
+                  onReorderRotation={async (nextOrder, nextIdx) => {
+                    await updateClubSettings(activeClub.id, {
+                      rotationOrder: nextOrder,
+                      ...(typeof nextIdx === 'number' ? { currentRotationIndex: nextIdx } : {}),
+                    });
+                  }}
+                  onInviteMember={async (payload) => {
+                    await inviteClubMember(activeClub, payload);
+                  }}
+                  onToggleRole={async (member) => {
+                    await updateClubMember(activeClub, member, {
+                      role: member.role === 'admin' ? 'member' : 'admin',
+                    });
+                  }}
+                  onRemoveMember={async (member) => {
+                    await removeClubMember(activeClub, member);
+                  }}
+                />
+              )}
+
+              {activeTab === 'archive' && (
+                <ArchiveStatsView
+                  cycles={cycles}
+                  entries={entries}
+                  fields={fields}
+                  currentUserId={authUser.uid}
+                  spoilerLock={activeClub.spoilerLock}
+                  onInspectCycle={(cycleId) => {
+                    setSelectedCycleId(cycleId);
+                    setActiveTab('book');
+                  }}
+                />
+              )}
+
+              {activeTab === 'reminders' && isAdmin && (
+                <RemindersView club={activeClub} cycle={currentCycle} />
+              )}
+
+              {activeTab === 'settings' && isAdmin && (
+                <ClubSettingsView
+                  club={activeClub}
+                  fields={fields}
+                  onSaveClubSettings={async (updates) => {
+                    await updateClubSettings(activeClub.id, updates);
+                  }}
+                  onSaveField={async (field) => {
+                    await saveClubField(field);
+                  }}
+                  onToggleArchiveField={async (field) => {
+                    await deleteOrArchiveClubField(field, false);
+                  }}
+                />
+              )}
+            </>
+          )}
+        </div>
+      </main>
+
+      {showClubModal && (
+        <LandingWelcome
+          isModal
+          isSignedIn={Boolean(authUser)}
+          userProfile={userProfile}
+          authNotice={authNotice}
+          showOpenInBrowserLink={showOpenInBrowser}
+          standaloneUrl={standaloneUrl}
+          onCreateClub={handleCreateClub}
+          onJoinClub={handleJoinClub}
+          onCloseModal={() => setShowClubModal(false)}
+        />
+      )}
+
+      {showProfileModal && userProfile && (
+        <ProfileModal
+          profile={userProfile}
+          onSave={handleSaveProfile}
+          onSignOut={async () => {
+            await signOutUser();
+            setShowProfileModal(false);
+          }}
+          onClose={() => setShowProfileModal(false)}
+        />
+      )}
+
+      {showCycleModal && activeClub && authUser && (
+        <NewCycleModal
+          club={activeClub}
+          members={members}
+          currentUserId={authUser.uid}
+          editingCycle={editingCycle}
+          suggestedChooser={suggestedChooser}
+          onSave={handleSaveCycle}
+          onClose={() => {
+            setShowCycleModal(false);
+            setEditingCycle(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;

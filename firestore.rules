@@ -1,0 +1,389 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - /users/{userId}: uid (string <= 128, immutable), displayName (string <= 80), email (email <= 160),
+//   reminderEmail (email <= 160), photoURL (optional string <= 500), remindersEnabled (bool),
+//   createdAt (optional string <= 40, immutable), updatedAt (string <= 40).
+// - /clubs/{clubId}: id (string == clubId, immutable), name (string <= 80), description (string <= 400),
+//   inviteCode (string 4..24), ownerId (string <= 128, immutable), adminIds (list <= 50 unique uids),
+//   memberIds (list <= 200 unique uids), rotationOrder (list <= 200 unique ids), currentRotationIndex (number >= 0),
+//   spoilerLock (bool), midPeriodReminderEnabled (bool), deadlineReminderDaysBefore (number 1..14),
+//   accentTheme (enum), createdAt (string <= 40, immutable), updatedAt (string <= 40).
+// - /clubMembers/{membershipId}: PII-free directory: id (string == membershipId), clubId (string <= 80, immutable),
+//   userId (optional string <= 128, immutable), name (string <= 80), role ('admin'|'member'),
+//   status ('active'|'invited'), remindersEnabled (bool), joinedAt (string <= 40, immutable), updatedAt (optional string <= 40).
+// - /clubMemberContacts/{membershipId}: Private PII contact record: id (string == membershipId),
+//   clubId (string <= 80, immutable), userId (optional string <= 128, immutable),
+//   email (email <= 160), phone (optional string <= 30), updatedAt (string <= 40).
+// - /clubFields/{fieldId}: id (string == fieldId), clubId (string <= 80, immutable), key (string <= 48),
+//   label (string <= 80), helperText (optional string <= 200), type (enum), stage ('mid_period'|'final_review'),
+//   required (bool), spoilerProtected (bool), options (optional list <= 30), order (number),
+//   archived (bool), isCore (optional bool), createdAt (optional string <= 40), updatedAt (optional string <= 40).
+// - /cycles/{cycleId}: id (string == cycleId), clubId (string <= 80, immutable), monthKey (YYYY-MM),
+//   monthLabel (string <= 40), chooserMemberId (optional string <= 160), chooserName (string <= 80),
+//   bookTitle (string <= 160), bookAuthor (string <= 120), bookCoverUrl (optional string <= 600),
+//   bookSynopsis (optional string <= 2000), bookPages (optional number), bookPublishedYear (optional string <= 10),
+//   startDate/midPeriodDate/meetingDate (string <= 20), meetingTime (optional string <= 10),
+//   meetingLocation (optional string <= 240), meetingNotes (optional string <= 500),
+//   status ('active'|'completed'|'upcoming'), createdBy (string <= 128, immutable), createdAt (string <= 40, immutable),
+//   updatedAt (optional string <= 40).
+// - /entries/{entryId}: id (string == cycleId + '_' + uid), clubId (string <= 80, immutable),
+//   cycleId (string <= 120, immutable), userId (string == auth.uid, immutable), memberName (string <= 80),
+//   rating (number 0..5), values (map <= 40 keys), hasMidPeriodSubmission (bool), hasFinalSubmission (bool),
+//   midPeriodSubmittedAt/finalSubmittedAt (optional string <= 40), updatedAt (string <= 40).
+// - /reminderLogs/{logId}: Server-only audit log written by Admin SDK (admin read-only, client write denied).
+//
+// Access Matrix:
+// - /users/{userId} -> get/delete: owner; list: denied; create/update: owner with schema validation.
+// - /clubs/{clubId} -> get/list: club member (uid in memberIds); create: authenticated creator as sole owner/admin/member;
+//   update: club admin (ownerId immutable and retained in adminIds/memberIds); delete: club owner only.
+// - /clubMembers/{membershipId} -> get/list: club member; create: club admin (or creator in atomic club creation batch);
+//   update: club admin OR member editing only own name/remindersEnabled/updatedAt (role/status immutable); delete: club admin.
+// - /clubMemberContacts/{membershipId} -> get: club admin or owner; list: club admin only;
+//   create/update: club admin (or atomic creator) or own member updating own contact; delete: club admin.
+// - /clubFields/{fieldId} -> get/list: club member; create: club admin (or atomic creator); update/delete: club admin.
+// - /cycles/{cycleId} -> get/list: club member; create/update/delete: club admin.
+// - /entries/{entryId} -> get/list: club member; create/update/delete: owning club member (entryId == cycleId + '_' + uid).
+// - /reminderLogs/{logId} -> get/list: club admin; create/update/delete: denied (server Admin SDK only).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 160
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalUrl(data, field, maxLen) {
+      return !(field in data)
+        || (data[field] is string
+          && (data[field].size() == 0
+            || (data[field].size() <= maxLen
+              && (data[field].matches("^https://.*") || data[field].matches("^http://.*")))));
+    }
+
+    function isUniqueList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && arr.toSet().size() == arr.size();
+    }
+
+    function clubExists(clubId) {
+      return clubId is string
+        && clubId.size() > 0
+        && clubId.size() <= 80
+        && exists(/databases/$(database)/documents/clubs/$(clubId));
+    }
+
+    function getClub(clubId) {
+      return get(/databases/$(database)/documents/clubs/$(clubId)).data;
+    }
+
+    function isClubMember(clubId) {
+      return isAuthenticated()
+        && clubExists(clubId)
+        && request.auth.uid in getClub(clubId).memberIds;
+    }
+
+    function isClubAdmin(clubId) {
+      return isAuthenticated()
+        && clubExists(clubId)
+        && request.auth.uid in getClub(clubId).adminIds;
+    }
+
+    function isClubAdminAfter(clubId) {
+      return isAuthenticated()
+        && clubId is string
+        && clubId.size() > 0
+        && clubId.size() <= 80
+        && existsAfter(/databases/$(database)/documents/clubs/$(clubId))
+        && request.auth.uid in getAfter(/databases/$(database)/documents/clubs/$(clubId)).data.adminIds
+        && getAfter(/databases/$(database)/documents/clubs/$(clubId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'reminderEmail', 'remindersEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'reminderEmail', 'photoURL', 'remindersEnabled', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidEmail(data.email)
+        && isValidEmail(data.reminderEmail)
+        && isValidOptionalUrl(data, 'photoURL', 500)
+        && data.remindersEnabled is bool
+        && isOptionalString(data, 'createdAt', 40)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidClub(data, clubId) {
+      return data.keys().hasAll([
+          'id', 'name', 'description', 'inviteCode', 'ownerId', 'adminIds', 'memberIds',
+          'rotationOrder', 'currentRotationIndex', 'spoilerLock',
+          'midPeriodReminderEnabled', 'deadlineReminderDaysBefore', 'accentTheme',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'description', 'inviteCode', 'ownerId', 'adminIds', 'memberIds',
+          'rotationOrder', 'currentRotationIndex', 'spoilerLock',
+          'midPeriodReminderEnabled', 'deadlineReminderDaysBefore', 'accentTheme',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == clubId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 400
+        && data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 24
+        && data.inviteCode.matches("^[A-Z0-9-]+$")
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && isUniqueList(data.adminIds, 50)
+        && data.adminIds.size() >= 1
+        && isUniqueList(data.memberIds, 200)
+        && data.memberIds.size() >= 1
+        && isUniqueList(data.rotationOrder, 200)
+        && data.currentRotationIndex is number && data.currentRotationIndex >= 0 && data.currentRotationIndex <= 200
+        && data.spoilerLock is bool
+        && data.midPeriodReminderEnabled is bool
+        && data.deadlineReminderDaysBefore is number
+        && data.deadlineReminderDaysBefore >= 1 && data.deadlineReminderDaysBefore <= 14
+        && data.accentTheme in ['oxblood', 'forest', 'navy', 'ochre']
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidClubMember(data, membershipId) {
+      return data.keys().hasAll(['id', 'clubId', 'name', 'role', 'status', 'remindersEnabled', 'joinedAt'])
+        && data.keys().hasOnly(['id', 'clubId', 'userId', 'name', 'role', 'status', 'remindersEnabled', 'joinedAt', 'updatedAt'])
+        && data.id == membershipId
+        && data.clubId is string && data.clubId.size() >= 1 && data.clubId.size() <= 80
+        && isOptionalString(data, 'userId', 128)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.role in ['admin', 'member']
+        && data.status in ['active', 'invited']
+        && data.remindersEnabled is bool
+        && data.joinedAt is string && data.joinedAt.size() <= 40
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidMemberContact(data, membershipId) {
+      return data.keys().hasAll(['id', 'clubId', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'clubId', 'userId', 'email', 'phone', 'updatedAt'])
+        && data.id == membershipId
+        && data.clubId is string && data.clubId.size() >= 1 && data.clubId.size() <= 80
+        && isOptionalString(data, 'userId', 128)
+        && isValidEmail(data.email)
+        && isOptionalString(data, 'phone', 30)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidClubField(data, fieldId) {
+      return data.keys().hasAll(['id', 'clubId', 'key', 'label', 'type', 'stage', 'required', 'spoilerProtected', 'order', 'archived'])
+        && data.keys().hasOnly([
+          'id', 'clubId', 'key', 'label', 'helperText', 'type', 'stage',
+          'required', 'spoilerProtected', 'options', 'order', 'archived',
+          'isCore', 'createdAt', 'updatedAt'
+        ])
+        && data.id == fieldId
+        && data.clubId is string && data.clubId.size() >= 1 && data.clubId.size() <= 80
+        && data.key is string && data.key.size() >= 1 && data.key.size() <= 48
+        && data.key.matches("^[a-z0-9_]+$")
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 80
+        && isOptionalString(data, 'helperText', 200)
+        && data.type in ['rating', 'textarea', 'text', 'quotes', 'select', 'boolean']
+        && data.stage in ['mid_period', 'final_review']
+        && data.required is bool
+        && data.spoilerProtected is bool
+        && (!('options' in data) || (data.options is list && data.options.size() <= 30))
+        && data.order is number && data.order >= 0 && data.order <= 500
+        && data.archived is bool
+        && (!('isCore' in data) || data.isCore is bool)
+        && isOptionalString(data, 'createdAt', 40)
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidCycle(data, cycleId) {
+      return data.keys().hasAll([
+          'id', 'clubId', 'monthKey', 'monthLabel', 'chooserName',
+          'bookTitle', 'bookAuthor', 'startDate', 'midPeriodDate', 'meetingDate',
+          'status', 'createdBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clubId', 'monthKey', 'monthLabel', 'chooserMemberId', 'chooserName',
+          'bookTitle', 'bookAuthor', 'bookCoverUrl', 'bookSynopsis', 'bookPages',
+          'bookPublishedYear', 'startDate', 'midPeriodDate', 'meetingDate',
+          'meetingTime', 'meetingLocation', 'meetingNotes', 'status',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.id == cycleId
+        && data.clubId is string && data.clubId.size() >= 1 && data.clubId.size() <= 80
+        && data.monthKey is string && data.monthKey.matches("^[0-9]{4}-[0-9]{2}$")
+        && data.monthLabel is string && data.monthLabel.size() >= 1 && data.monthLabel.size() <= 40
+        && isOptionalString(data, 'chooserMemberId', 160)
+        && data.chooserName is string && data.chooserName.size() >= 1 && data.chooserName.size() <= 80
+        && data.bookTitle is string && data.bookTitle.size() >= 1 && data.bookTitle.size() <= 160
+        && data.bookAuthor is string && data.bookAuthor.size() >= 1 && data.bookAuthor.size() <= 120
+        && isValidOptionalUrl(data, 'bookCoverUrl', 600)
+        && isOptionalString(data, 'bookSynopsis', 2000)
+        && (!('bookPages' in data) || (data.bookPages is number && data.bookPages >= 1 && data.bookPages <= 10000))
+        && isOptionalString(data, 'bookPublishedYear', 10)
+        && data.startDate is string && data.startDate.size() <= 20
+        && data.midPeriodDate is string && data.midPeriodDate.size() <= 20
+        && data.meetingDate is string && data.meetingDate.size() <= 20
+        && isOptionalString(data, 'meetingTime', 10)
+        && isOptionalString(data, 'meetingLocation', 240)
+        && isOptionalString(data, 'meetingNotes', 500)
+        && data.status in ['active', 'completed', 'upcoming']
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && isOptionalString(data, 'updatedAt', 40);
+    }
+
+    function isValidEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'clubId', 'cycleId', 'userId', 'memberName',
+          'rating', 'values', 'hasMidPeriodSubmission', 'hasFinalSubmission', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clubId', 'cycleId', 'userId', 'memberName',
+          'rating', 'values', 'hasMidPeriodSubmission', 'hasFinalSubmission',
+          'midPeriodSubmittedAt', 'finalSubmittedAt', 'updatedAt'
+        ])
+        && data.id == entryId
+        && data.clubId is string && data.clubId.size() >= 1 && data.clubId.size() <= 80
+        && data.cycleId is string && data.cycleId.size() >= 1 && data.cycleId.size() <= 120
+        && entryId == data.cycleId + '_' + data.userId
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 80
+        && data.rating is number && data.rating >= 0 && data.rating <= 5
+        && data.values is map && data.values.keys().size() <= 40
+        && data.hasMidPeriodSubmission is bool
+        && data.hasFinalSubmission is bool
+        && isOptionalString(data, 'midPeriodSubmittedAt', 40)
+        && isOptionalString(data, 'finalSubmittedAt', 40)
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    match /users/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidUser(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+    }
+
+    match /clubs/{clubId} {
+      allow get, list: if isAuthenticated() && request.auth.uid in resource.data.memberIds;
+      allow create: if isAuthenticated()
+        && isValidClub(request.resource.data, clubId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.adminIds == [request.auth.uid]
+        && request.resource.data.memberIds == [request.auth.uid]
+        && request.resource.data.rotationOrder == [request.auth.uid]
+        && request.resource.data.currentRotationIndex == 0;
+      allow update: if isClubAdmin(clubId)
+        && isValidClub(request.resource.data, clubId)
+        && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt'])
+        && resource.data.ownerId in request.resource.data.adminIds
+        && resource.data.ownerId in request.resource.data.memberIds;
+      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /clubMembers/{membershipId} {
+      allow get, list: if isClubMember(resource.data.clubId);
+      allow create: if isValidClubMember(request.resource.data, membershipId)
+        && (isClubAdmin(request.resource.data.clubId) || isClubAdminAfter(request.resource.data.clubId));
+      allow update: if isValidClubMember(request.resource.data, membershipId)
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'userId', 'joinedAt'])
+        && (
+          isClubAdmin(resource.data.clubId)
+          || (
+            isClubMember(resource.data.clubId)
+            && resource.data.get('userId', '') == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'remindersEnabled', 'updatedAt'])
+          )
+        );
+      allow delete: if isClubAdmin(resource.data.clubId);
+    }
+
+    match /clubMemberContacts/{membershipId} {
+      allow get: if isClubAdmin(resource.data.clubId)
+        || (isClubMember(resource.data.clubId) && resource.data.get('userId', '') == request.auth.uid);
+      allow list: if isClubAdmin(resource.data.clubId);
+      allow create: if isValidMemberContact(request.resource.data, membershipId)
+        && (
+          isClubAdmin(request.resource.data.clubId)
+          || isClubAdminAfter(request.resource.data.clubId)
+          || (
+            isClubMember(request.resource.data.clubId)
+            && request.resource.data.get('userId', '') == request.auth.uid
+            && membershipId == request.resource.data.clubId + '_' + request.auth.uid
+          )
+        );
+      allow update: if isValidMemberContact(request.resource.data, membershipId)
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'userId'])
+        && (
+          isClubAdmin(resource.data.clubId)
+          || (isClubMember(resource.data.clubId) && resource.data.get('userId', '') == request.auth.uid)
+        );
+      allow delete: if isClubAdmin(resource.data.clubId);
+    }
+
+    match /clubFields/{fieldId} {
+      allow get, list: if isClubMember(resource.data.clubId);
+      allow create: if isValidClubField(request.resource.data, fieldId)
+        && (isClubAdmin(request.resource.data.clubId) || isClubAdminAfter(request.resource.data.clubId));
+      allow update: if isClubAdmin(resource.data.clubId)
+        && isValidClubField(request.resource.data, fieldId)
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'key', 'createdAt']);
+      allow delete: if isClubAdmin(resource.data.clubId);
+    }
+
+    match /cycles/{cycleId} {
+      allow get, list: if isClubMember(resource.data.clubId);
+      allow create: if isClubAdmin(request.resource.data.clubId)
+        && isValidCycle(request.resource.data, cycleId)
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isClubAdmin(resource.data.clubId)
+        && isValidCycle(request.resource.data, cycleId)
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'createdBy', 'createdAt']);
+      allow delete: if isClubAdmin(resource.data.clubId);
+    }
+
+    match /entries/{entryId} {
+      allow get, list: if isClubMember(resource.data.clubId);
+      allow create: if isClubMember(request.resource.data.clubId)
+        && isValidEntry(request.resource.data, entryId)
+        && request.resource.data.userId == request.auth.uid
+        && exists(/databases/$(database)/documents/cycles/$(request.resource.data.cycleId))
+        && get(/databases/$(database)/documents/cycles/$(request.resource.data.cycleId)).data.clubId == request.resource.data.clubId;
+      allow update: if isClubMember(resource.data.clubId)
+        && resource.data.userId == request.auth.uid
+        && isValidEntry(request.resource.data, entryId)
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'cycleId', 'userId']);
+      allow delete: if isClubMember(resource.data.clubId)
+        && (resource.data.userId == request.auth.uid || isClubAdmin(resource.data.clubId));
+    }
+
+    match /reminderLogs/{logId} {
+      allow get, list: if isClubAdmin(resource.data.clubId);
+      allow create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
