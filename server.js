@@ -25,12 +25,39 @@ app.disable('x-powered-by');
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '512kb' }));
 
-// Security headers on all responses
-app.use((_req, res, next) => {
+const CSP_HEADER = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://apis.google.com https://accounts.google.com https://*.firebaseapp.com https://www.gstatic.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: https://*.mzstatic.com https://books.google.com https://*.googleusercontent.com https://covers.openlibrary.org https://*.googleapis.com",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com",
+  "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+  'upgrade-insecure-requests',
+].join('; ');
+
+// Security headers and HTTPS enforcement
+app.use((req, res, next) => {
+  if (process.env.K_SERVICE && req.headers['x-forwarded-proto'] === 'http') {
+    return res.redirect(301, `${DEFAULT_PUBLIC_APP_URL}${req.originalUrl}`);
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  next();
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('Content-Security-Policy', CSP_HEADER);
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https' || process.env.K_SERVICE) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  return next();
 });
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -1176,6 +1203,18 @@ app.get('*', (_req, res) => {
     return res.sendFile(indexPath);
   }
   return res.status(503).send('Aplicação ainda não compilada. Execute npm run build.');
+});
+
+// Return clean JSON errors for malformed JSON / oversized payloads instead of Express HTML
+app.use((err, _req, res, _next) => {
+  if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in err)) {
+    return res.status(400).json({ error: 'Corpo da requisição JSON inválido.' });
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'Conteúdo enviado excede o tamanho permitido.' });
+  }
+  console.error('Unhandled Express error:', err?.message || err);
+  return res.status(err?.status || 500).json({ error: 'Erro interno no servidor.' });
 });
 
 const port = Number(process.env.PORT || 8080);

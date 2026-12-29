@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "express": "^4.21.2",
-    "firebase-admin": "^13.1.0",
-    "nodemailer": "^6.10.0"
+    "firebase-admin": "^14.7.0",
+    "nodemailer": "^11.4.1"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "0.0.2",
