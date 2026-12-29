@@ -36,14 +36,21 @@ rules_version = '2';
 // Access Matrix:
 // - /users/{userId} -> get/delete: owner; list: denied; create/update: owner with schema validation.
 // - /clubs/{clubId} -> get/list: club member (uid in memberIds); create: authenticated creator as sole owner/admin/member;
-//   update: club admin (ownerId immutable and retained in adminIds/memberIds); delete: club owner only.
-// - /clubMembers/{membershipId} -> get/list: club member; create: club admin (or creator in atomic club creation batch);
-//   update: club admin OR member editing only own name/remindersEnabled/updatedAt (role/status immutable); delete: club admin.
+//   update: club admin (id/ownerId/adminIds/memberIds/createdAt immutable from client); delete: server Admin SDK only.
+// - /clubMembers/{membershipId} -> get/list: club member; create: creator's own initial admin doc in atomic club creation batch
+//   OR club admin creating an invited stub (role=='member', status=='invited', no userId);
+//   update: club admin (never targeting owner unless caller is owner) OR member editing only own name/remindersEnabled/updatedAt (role/status immutable);
+//   delete: server Admin SDK only.
 // - /clubMemberContacts/{membershipId} -> get: club admin or owner; list: club admin only;
-//   create/update: club admin (or atomic creator) or own member updating own contact; delete: club admin.
-// - /clubFields/{fieldId} -> get/list: club member; create: club admin (or atomic creator); update/delete: club admin.
-// - /cycles/{cycleId} -> get/list: club member; create/update/delete: club admin.
-// - /entries/{entryId} -> get/list: club member; create/update/delete: owning club member (entryId == cycleId + '_' + uid).
+//   create: creator's own initial contact in atomic club creation batch, club admin (never targeting owner unless caller is owner),
+//   or active member creating own contact; update: club admin (never targeting owner unless caller is owner) or own member;
+//   delete: server Admin SDK only.
+// - /clubFields/{fieldId} -> get/list: club member; create: club admin (isCore==false) or atomic creator;
+//   update: club admin (core fields cannot be archived, made optional, or have type/stage/isCore changed);
+//   delete: club admin (non-core fields only).
+// - /cycles/{cycleId} -> get/list: club member; create/delete: server Admin SDK only;
+//   update: club admin (status/id/clubId/createdBy/createdAt immutable from client).
+// - /entries/{entryId} -> get/list: club member; create/update/delete: owning club member only while cycle is open (status != 'completed').
 // - /reminderLogs/{logId} -> get/list: club admin; create/update/delete: denied (server Admin SDK only).
 
 service cloud.firestore {
@@ -111,6 +118,7 @@ service cloud.firestore {
         && clubId is string
         && clubId.size() > 0
         && clubId.size() <= 80
+        && !clubExists(clubId)
         && existsAfter(/databases/$(database)/documents/clubs/$(clubId))
         && request.auth.uid in getAfter(/databases/$(database)/documents/clubs/$(clubId)).data.adminIds
         && getAfter(/databases/$(database)/documents/clubs/$(clubId)).data.ownerId == request.auth.uid;
@@ -228,7 +236,7 @@ service cloud.firestore {
         ])
         && data.id == cycleId
         && data.clubId is string && data.clubId.size() >= 1 && data.clubId.size() <= 80
-        && data.monthKey is string && data.monthKey.matches("^[0-9]{4}-[0-9]{2}$")
+        && data.monthKey is string && data.monthKey.matches("^[0-9]{4}-(0[1-9]|1[0-2])$")
         && data.monthLabel is string && data.monthLabel.size() >= 1 && data.monthLabel.size() <= 40
         && isOptionalString(data, 'chooserMemberId', 160)
         && data.chooserName is string && data.chooserName.size() >= 1 && data.chooserName.size() <= 80
@@ -238,9 +246,9 @@ service cloud.firestore {
         && isOptionalString(data, 'bookSynopsis', 2000)
         && (!('bookPages' in data) || (data.bookPages is number && data.bookPages >= 1 && data.bookPages <= 10000))
         && isOptionalString(data, 'bookPublishedYear', 10)
-        && data.startDate is string && data.startDate.size() <= 20
-        && data.midPeriodDate is string && data.midPeriodDate.size() <= 20
-        && data.meetingDate is string && data.meetingDate.size() <= 20
+        && data.startDate is string && data.startDate.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && data.midPeriodDate is string && data.midPeriodDate.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+        && data.meetingDate is string && data.meetingDate.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
         && isOptionalString(data, 'meetingTime', 10)
         && isOptionalString(data, 'meetingLocation', 240)
         && isOptionalString(data, 'meetingNotes', 500)
@@ -275,6 +283,25 @@ service cloud.firestore {
         && data.updatedAt is string && data.updatedAt.size() <= 40;
     }
 
+    function isCycleOpen(cycleId, clubId) {
+      return exists(/databases/$(database)/documents/cycles/$(cycleId))
+        && isCycleDocOpen(get(/databases/$(database)/documents/cycles/$(cycleId)).data, clubId);
+    }
+
+    function isCycleDocOpen(cycle, clubId) {
+      return cycle.clubId == clubId && cycle.status != 'completed';
+    }
+
+    function isNotOwnerRecord(data) {
+      return isAuthenticated()
+        && clubExists(data.clubId)
+        && isAllowedAgainstOwner(data.get('userId', ''), getClub(data.clubId).ownerId);
+    }
+
+    function isAllowedAgainstOwner(targetUserId, ownerId) {
+      return targetUserId != ownerId || request.auth.uid == ownerId;
+    }
+
     match /users/{userId} {
       allow get, delete: if isOwner(userId);
       allow list: if false;
@@ -295,27 +322,39 @@ service cloud.firestore {
         && request.resource.data.currentRotationIndex == 0;
       allow update: if isClubAdmin(clubId)
         && isValidClub(request.resource.data, clubId)
-        && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt'])
-        && resource.data.ownerId in request.resource.data.adminIds
-        && resource.data.ownerId in request.resource.data.memberIds;
-      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+        && areImmutableFieldsUnchanged(['id', 'ownerId', 'adminIds', 'memberIds', 'createdAt']);
+      allow delete: if false;
     }
 
     match /clubMembers/{membershipId} {
       allow get, list: if isClubMember(resource.data.clubId);
       allow create: if isValidClubMember(request.resource.data, membershipId)
-        && (isClubAdmin(request.resource.data.clubId) || isClubAdminAfter(request.resource.data.clubId));
-      allow update: if isValidClubMember(request.resource.data, membershipId)
-        && areImmutableFieldsUnchanged(['id', 'clubId', 'userId', 'joinedAt'])
         && (
-          isClubAdmin(resource.data.clubId)
+          (
+            isClubAdminAfter(request.resource.data.clubId)
+            && membershipId == request.resource.data.clubId + '_' + request.auth.uid
+            && request.resource.data.get('userId', '') == request.auth.uid
+            && request.resource.data.role == 'admin'
+            && request.resource.data.status == 'active'
+          )
+          || (
+            isClubAdmin(request.resource.data.clubId)
+            && request.resource.data.role == 'member'
+            && request.resource.data.status == 'invited'
+            && !('userId' in request.resource.data)
+          )
+        );
+      allow update: if isValidClubMember(request.resource.data, membershipId)
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'userId', 'role', 'status', 'joinedAt'])
+        && (
+          (isClubAdmin(resource.data.clubId) && isNotOwnerRecord(resource.data))
           || (
             isClubMember(resource.data.clubId)
             && resource.data.get('userId', '') == request.auth.uid
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'remindersEnabled', 'updatedAt'])
           )
         );
-      allow delete: if isClubAdmin(resource.data.clubId);
+      allow delete: if false;
     }
 
     match /clubMemberContacts/{membershipId} {
@@ -324,8 +363,15 @@ service cloud.firestore {
       allow list: if isClubAdmin(resource.data.clubId);
       allow create: if isValidMemberContact(request.resource.data, membershipId)
         && (
-          isClubAdmin(request.resource.data.clubId)
-          || isClubAdminAfter(request.resource.data.clubId)
+          (
+            isClubAdminAfter(request.resource.data.clubId)
+            && membershipId == request.resource.data.clubId + '_' + request.auth.uid
+            && request.resource.data.get('userId', '') == request.auth.uid
+          )
+          || (
+            isClubAdmin(request.resource.data.clubId)
+            && isNotOwnerRecord(request.resource.data)
+          )
           || (
             isClubMember(request.resource.data.clubId)
             && request.resource.data.get('userId', '') == request.auth.uid
@@ -335,31 +381,50 @@ service cloud.firestore {
       allow update: if isValidMemberContact(request.resource.data, membershipId)
         && areImmutableFieldsUnchanged(['id', 'clubId', 'userId'])
         && (
-          isClubAdmin(resource.data.clubId)
+          (isClubAdmin(resource.data.clubId) && isNotOwnerRecord(resource.data))
           || (isClubMember(resource.data.clubId) && resource.data.get('userId', '') == request.auth.uid)
         );
-      allow delete: if isClubAdmin(resource.data.clubId);
+      allow delete: if false;
     }
 
     match /clubFields/{fieldId} {
       allow get, list: if isClubMember(resource.data.clubId);
       allow create: if isValidClubField(request.resource.data, fieldId)
-        && (isClubAdmin(request.resource.data.clubId) || isClubAdminAfter(request.resource.data.clubId));
+        && (
+          isClubAdminAfter(request.resource.data.clubId)
+          || (
+            isClubAdmin(request.resource.data.clubId)
+            && request.resource.data.get('isCore', false) == false
+          )
+        );
       allow update: if isClubAdmin(resource.data.clubId)
         && isValidClubField(request.resource.data, fieldId)
-        && areImmutableFieldsUnchanged(['id', 'clubId', 'key', 'createdAt']);
-      allow delete: if isClubAdmin(resource.data.clubId);
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'key', 'createdAt'])
+        && (
+          (
+            resource.data.get('isCore', false) == false
+            && request.resource.data.get('isCore', false) == false
+          )
+          || (
+            resource.data.get('isCore', false) == true
+            && request.resource.data.get('isCore', false) == true
+            && request.resource.data.type == resource.data.type
+            && request.resource.data.stage == resource.data.stage
+            && request.resource.data.archived == false
+            && request.resource.data.required == true
+          )
+        );
+      allow delete: if isClubAdmin(resource.data.clubId)
+        && resource.data.get('isCore', false) == false;
     }
 
     match /cycles/{cycleId} {
       allow get, list: if isClubMember(resource.data.clubId);
-      allow create: if isClubAdmin(request.resource.data.clubId)
-        && isValidCycle(request.resource.data, cycleId)
-        && request.resource.data.createdBy == request.auth.uid;
+      allow create: if false;
       allow update: if isClubAdmin(resource.data.clubId)
         && isValidCycle(request.resource.data, cycleId)
-        && areImmutableFieldsUnchanged(['id', 'clubId', 'createdBy', 'createdAt']);
-      allow delete: if isClubAdmin(resource.data.clubId);
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'status', 'createdBy', 'createdAt']);
+      allow delete: if false;
     }
 
     match /entries/{entryId} {
@@ -367,14 +432,15 @@ service cloud.firestore {
       allow create: if isClubMember(request.resource.data.clubId)
         && isValidEntry(request.resource.data, entryId)
         && request.resource.data.userId == request.auth.uid
-        && exists(/databases/$(database)/documents/cycles/$(request.resource.data.cycleId))
-        && get(/databases/$(database)/documents/cycles/$(request.resource.data.cycleId)).data.clubId == request.resource.data.clubId;
+        && isCycleOpen(request.resource.data.cycleId, request.resource.data.clubId);
       allow update: if isClubMember(resource.data.clubId)
         && resource.data.userId == request.auth.uid
         && isValidEntry(request.resource.data, entryId)
-        && areImmutableFieldsUnchanged(['id', 'clubId', 'cycleId', 'userId']);
+        && areImmutableFieldsUnchanged(['id', 'clubId', 'cycleId', 'userId'])
+        && isCycleOpen(resource.data.cycleId, resource.data.clubId);
       allow delete: if isClubMember(resource.data.clubId)
-        && (resource.data.userId == request.auth.uid || isClubAdmin(resource.data.clubId));
+        && resource.data.userId == request.auth.uid
+        && isCycleOpen(resource.data.cycleId, resource.data.clubId);
     }
 
     match /reminderLogs/{logId} {

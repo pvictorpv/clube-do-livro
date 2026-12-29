@@ -1,22 +1,29 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   ArrowDown,
   ArrowUp,
+  Crown,
   Lock,
   Plus,
   RefreshCw,
   Save,
   Sliders,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { ACCENT_THEMES, generateInviteCode } from '../constants/defaultFields';
-import type { AccentTheme, Club, ClubField, FieldType } from '../types';
+import type { AccentTheme, Club, ClubField, ClubMember, FieldType } from '../types';
 
 interface ClubSettingsViewProps {
   theme: 'light' | 'dark';
   club: Club;
   fields: ClubField[];
+  members: ClubMember[];
+  currentUserId: string;
+  isOwner: boolean;
   onSaveClubSettings: (
     updates: Partial<
       Pick<
@@ -33,6 +40,8 @@ interface ClubSettingsViewProps {
   ) => Promise<void>;
   onSaveField: (field: ClubField) => Promise<void>;
   onToggleArchiveField: (field: ClubField) => Promise<void>;
+  onTransferOwnership: (targetMemberId: string, confirmClubName: string) => Promise<void>;
+  onDeleteClub: (confirmClubName: string) => Promise<void>;
 }
 
 const FIELD_TYPE_LABELS: Record<FieldType, string> = {
@@ -50,9 +59,14 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
   theme,
   club,
   fields,
+  members,
+  currentUserId,
+  isOwner,
   onSaveClubSettings,
   onSaveField,
   onToggleArchiveField,
+  onTransferOwnership,
+  onDeleteClub,
 }) => {
   const [name, setName] = useState(club.name);
   const [description, setDescription] = useState(club.description || '');
@@ -65,6 +79,40 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(
     null
   );
+
+  // Owner Zone states (transfer ownership & delete club)
+  const eligibleNewOwners = members.filter(
+    (m) => m.status === 'active' && Boolean(m.userId) && m.userId !== currentUserId
+  );
+  const [selectedNewOwnerId, setSelectedNewOwnerId] = useState('');
+  const [showTransferModal, setShowTransferModal] = useState(false);
+  const [transferConfirmName, setTransferConfirmName] = useState('');
+  const [transferring, setTransferring] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+
+  const [showDeleteClubModal, setShowDeleteClubModal] = useState(false);
+  const [deleteClubConfirmName, setDeleteClubConfirmName] = useState('');
+  const [deletingClub, setDeletingClub] = useState(false);
+  const [deleteClubError, setDeleteClubError] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== 'Escape') return;
+      if (showTransferModal && !transferring) setShowTransferModal(false);
+      if (showDeleteClubModal && !deletingClub) setShowDeleteClubModal(false);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showTransferModal, transferring, showDeleteClubModal, deletingClub]);
+
+  useEffect(() => {
+    if (
+      eligibleNewOwners.length > 0 &&
+      !eligibleNewOwners.some((m) => m.id === selectedNewOwnerId)
+    ) {
+      setSelectedNewOwnerId(eligibleNewOwners[0].id);
+    }
+  }, [eligibleNewOwners, selectedNewOwnerId]);
 
   // Sync local inputs when switching clubs or receiving external club updates
   useEffect(() => {
@@ -249,6 +297,51 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
       });
     } finally {
       setFieldBusy(false);
+    }
+  }
+
+  const selectedNewOwner = eligibleNewOwners.find((m) => m.id === selectedNewOwnerId) || null;
+  const isTransferConfirmValid =
+    Boolean(selectedNewOwner) &&
+    transferConfirmName.trim().toLowerCase() === club.name.trim().toLowerCase();
+  const isDeleteClubConfirmValid =
+    deleteClubConfirmName.trim().toLowerCase() === club.name.trim().toLowerCase();
+
+  async function handleConfirmTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedNewOwner || !isTransferConfirmValid) return;
+    setTransferring(true);
+    setTransferError(null);
+    try {
+      await onTransferOwnership(selectedNewOwner.id, transferConfirmName.trim());
+      setShowTransferModal(false);
+      setTransferConfirmName('');
+      setFeedback({
+        type: 'success',
+        text: `Propriedade transferida para ${selectedNewOwner.name}. Você continua como admin do clube.`,
+      });
+    } catch (err) {
+      setTransferError(
+        err instanceof Error ? err.message : 'Não foi possível transferir a propriedade.'
+      );
+    } finally {
+      setTransferring(false);
+    }
+  }
+
+  async function handleConfirmDeleteClub(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isDeleteClubConfirmValid) return;
+    setDeletingClub(true);
+    setDeleteClubError(null);
+    try {
+      await onDeleteClub(deleteClubConfirmName.trim());
+      setShowDeleteClubModal(false);
+      setDeleteClubConfirmName('');
+    } catch (err) {
+      setDeleteClubError(err instanceof Error ? err.message : 'Não foi possível excluir o clube.');
+    } finally {
+      setDeletingClub(false);
     }
   }
 
@@ -583,7 +676,283 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
             </div>
           </form>
         </section>
+
+        {isOwner && (
+          <section
+            className="card"
+            style={{ borderColor: 'rgba(185, 28, 28, 0.28)' }}
+            aria-label="Zona do criador"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+              <Crown size={18} style={{ color: 'var(--accent)' }} />
+              <h2 style={{ fontSize: '1.35rem', margin: 0 }}>Zona do criador</h2>
+            </div>
+            <p className="muted" style={{ fontSize: '0.86rem', marginBottom: 18 }}>
+              Ações exclusivas de quem criou <strong>{club.name}</strong>. Tudo aqui vale só para
+              este clube.
+            </p>
+
+            <div className="form-stack" style={{ gap: 18 }}>
+              {/* Transfer ownership */}
+              <div
+                style={{
+                  padding: '14px 16px',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface-soft)',
+                }}
+              >
+                <h3 style={{ fontSize: '1rem', marginBottom: 4 }}>Passar a propriedade do clube</h3>
+                <p className="muted" style={{ fontSize: '0.83rem', marginBottom: 12 }}>
+                  Quem receber a propriedade vira o novo criador (com poder de excluir admins,
+                  passar adiante ou apagar o clube). Você continua no clube como admin.
+                </p>
+
+                {eligibleNewOwners.length === 0 ? (
+                  <p className="muted" style={{ fontSize: '0.83rem', fontStyle: 'italic' }}>
+                    Adicione outro membro ativo ao clube para poder transferir a propriedade.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                      id="transfer-owner-select"
+                      className="input"
+                      aria-label="Escolher novo criador do clube"
+                      style={{ flex: '1 1 220px', minWidth: 200 }}
+                      value={selectedNewOwnerId}
+                      onChange={(e) => setSelectedNewOwnerId(e.target.value)}
+                    >
+                      {eligibleNewOwners.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name} {m.role === 'admin' ? '(Admin)' : '(Membro)'}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      id="open-transfer-ownership-btn"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setTransferConfirmName('');
+                        setTransferError(null);
+                        setShowTransferModal(true);
+                      }}
+                    >
+                      <Crown size={14} />
+                      <span>Transferir propriedade</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Delete club */}
+              <div
+                style={{
+                  padding: '14px 16px',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px solid rgba(185, 28, 28, 0.3)',
+                  background: 'rgba(185, 28, 28, 0.04)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                }}
+              >
+                <div style={{ flex: '1 1 260px' }}>
+                  <h3 style={{ fontSize: '1rem', marginBottom: 4, color: 'var(--danger)' }}>
+                    Excluir este clube
+                  </h3>
+                  <p className="muted" style={{ fontSize: '0.83rem' }}>
+                    Apaga para sempre o clube, todos os livros lidos, avaliações, passagens e a
+                    lista de membros deste grupo. Não tem volta.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  id="open-delete-club-btn"
+                  className="btn btn-danger-ghost btn-sm"
+                  onClick={() => {
+                    setDeleteClubConfirmName('');
+                    setDeleteClubError(null);
+                    setShowDeleteClubModal(true);
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>Excluir clube</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
       </div>
+
+      {/* Transfer Ownership Modal */}
+      {showTransferModal && selectedNewOwner && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="transfer-owner-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !transferring) {
+              setShowTransferModal(false);
+            }
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Crown size={20} style={{ color: 'var(--accent)' }} />
+                <h2 id="transfer-owner-modal-title" style={{ fontSize: '1.3rem', margin: 0 }}>
+                  Transferir propriedade
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Fechar"
+                disabled={transferring}
+                onClick={() => setShowTransferModal(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form className="form-stack" onSubmit={handleConfirmTransfer}>
+              <p style={{ fontSize: '0.92rem', lineHeight: 1.55 }}>
+                Você vai passar a propriedade de <strong>{club.name}</strong> para{' '}
+                <strong>{selectedNewOwner.name}</strong>.
+              </p>
+              <p className="muted" style={{ fontSize: '0.84rem', lineHeight: 1.5 }}>
+                Depois disso, só {selectedNewOwner.name} poderá excluir admins, apagar o clube ou
+                passar a propriedade de volta. Você continua como admin.
+              </p>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="confirm-transfer-club-input">
+                  Digite <strong>{club.name}</strong> para confirmar
+                </label>
+                <input
+                  id="confirm-transfer-club-input"
+                  className="input"
+                  placeholder={club.name}
+                  value={transferConfirmName}
+                  onChange={(e) => setTransferConfirmName(e.target.value)}
+                  autoComplete="off"
+                  autoFocus
+                  required
+                />
+              </div>
+
+              {transferError && <div className="banner banner-error">{transferError}</div>}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={transferring}
+                  onClick={() => setShowTransferModal(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  id="confirm-transfer-owner-btn"
+                  className="btn btn-primary btn-sm"
+                  disabled={!isTransferConfirmValid || transferring}
+                >
+                  <Crown size={14} />
+                  <span>{transferring ? 'Transferindo...' : 'Confirmar transferência'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Club Confirmation Modal */}
+      {showDeleteClubModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-club-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingClub) {
+              setShowDeleteClubModal(false);
+            }
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <AlertTriangle size={20} style={{ color: 'var(--danger)' }} />
+                <h2 id="delete-club-modal-title" style={{ fontSize: '1.3rem', margin: 0 }}>
+                  Excluir clube para sempre?
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Fechar"
+                disabled={deletingClub}
+                onClick={() => setShowDeleteClubModal(false)}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form className="form-stack" onSubmit={handleConfirmDeleteClub}>
+              <p style={{ fontSize: '0.92rem', lineHeight: 1.55 }}>
+                Você está prestes a apagar <strong>{club.name}</strong> por completo.
+              </p>
+              <p className="muted" style={{ fontSize: '0.84rem', lineHeight: 1.5 }}>
+                Todos os livros do histórico, notas, avaliações, passagens favoritas, lembretes e
+                vínculos de membros deste clube serão apagados definitivamente.
+              </p>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="confirm-delete-club-input">
+                  Digite <strong>{club.name}</strong> para confirmar
+                </label>
+                <input
+                  id="confirm-delete-club-input"
+                  className="input"
+                  placeholder={club.name}
+                  value={deleteClubConfirmName}
+                  onChange={(e) => setDeleteClubConfirmName(e.target.value)}
+                  autoComplete="off"
+                  autoFocus
+                  required
+                />
+              </div>
+
+              {deleteClubError && <div className="banner banner-error">{deleteClubError}</div>}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={deletingClub}
+                  onClick={() => setShowDeleteClubModal(false)}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  id="confirm-delete-club-btn"
+                  className="btn btn-danger-solid btn-sm"
+                  disabled={!isDeleteClubConfirmValid || deletingClub}
+                >
+                  <Trash2 size={14} />
+                  <span>{deletingClub ? 'Excluindo...' : 'Excluir clube'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

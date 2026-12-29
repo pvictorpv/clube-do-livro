@@ -14,6 +14,8 @@ interface NewCycleModalProps {
   club: Club;
   members: ClubMember[];
   currentUserId: string;
+  isAdmin: boolean;
+  currentMember?: ClubMember | null;
   editingCycle?: ReadingCycle | null;
   suggestedChooser?: ClubMember | null;
   onSave: (
@@ -27,6 +29,8 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
   club,
   members,
   currentUserId,
+  isAdmin,
+  currentMember,
   editingCycle,
   suggestedChooser,
   onSave,
@@ -49,9 +53,11 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
 
   const [monthKey, setMonthKey] = useState(initialMonthKey);
   const [chooserId, setChooserId] = useState(
-    hasOriginalChooser
-      ? editingCycle!.chooserMemberId!
-      : legacyChooserKey || suggestedChooser?.id || members[0]?.id || ''
+    !isAdmin && currentMember
+      ? currentMember.id
+      : hasOriginalChooser
+        ? editingCycle!.chooserMemberId!
+        : legacyChooserKey || suggestedChooser?.id || members[0]?.id || ''
   );
   const [selectedBook, setSelectedBook] = useState<{
     title: string;
@@ -432,6 +438,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 id="cycle-chooser"
                 className="select"
                 value={chooserId}
+                disabled={!isAdmin}
                 onChange={(e) => setChooserId(e.target.value)}
               >
                 {legacyChooserKey && editingCycle && (

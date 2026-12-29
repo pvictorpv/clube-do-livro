@@ -10,7 +10,9 @@ import {
   signOutUser,
 } from './firebase';
 import {
+  changeClubMemberRole,
   createClub,
+  deleteClub,
   deleteOrArchiveClubField,
   deleteReadingCycle,
   ensureUserProfile,
@@ -26,7 +28,7 @@ import {
   subscribeUserClubs,
   subscribeUserProfile,
   syncUserProfileAcrossClubs,
-  updateClubMember,
+  transferClubOwnership,
   updateClubSettings,
   updateCycleStatus,
   updateUserProfile,
@@ -158,6 +160,8 @@ export function App() {
     };
   }, []);
 
+  const isOwner = Boolean(authUser && activeClub && activeClub.ownerId === authUser.uid);
+
   const isAdmin = Boolean(
     authUser &&
       activeClub &&
@@ -240,6 +244,17 @@ export function App() {
     const key = order[idx];
     return members.find((m) => m.userId === key || m.id === key) || members[0];
   }, [activeClub, members]);
+
+  const hasActiveCycle = useMemo(() => cycles.some((c) => c.status === 'active'), [cycles]);
+
+  const isCurrentTurnChooser = Boolean(
+    authUser &&
+      suggestedChooser &&
+      (suggestedChooser.userId === authUser.uid ||
+        (currentMember && suggestedChooser.id === currentMember.id))
+  );
+
+  const canStartNewCycle = isAdmin || (isCurrentTurnChooser && !hasActiveCycle);
 
   async function ensureSignedIn(): Promise<User> {
     if (auth.currentUser) return auth.currentUser;
@@ -339,15 +354,8 @@ export function App() {
     existingId?: string
   ) {
     if (!activeClub) return;
-    const activeBefore = cycles.find((c) => c.status === 'active');
-    const savedId = await saveReadingCycle(payload, existingId, activeBefore?.id);
+    const savedId = await saveReadingCycle(payload, existingId);
     setSelectedCycleId(savedId);
-
-    // Advance rotation index when creating a brand new cycle
-    if (!existingId && activeClub.rotationOrder.length > 0) {
-      const nextIndex = ((activeClub.currentRotationIndex || 0) + 1) % activeClub.rotationOrder.length;
-      await updateClubSettings(activeClub.id, { currentRotationIndex: nextIndex });
-    }
   }
 
   async function handleSaveEntry(payload: { values: Record<string, FieldValue> }) {
@@ -507,6 +515,8 @@ export function App() {
                     currentMember?.name || userProfile?.displayName || authUser.displayName || 'Membro'
                   }
                   isAdmin={isAdmin}
+                  canStartNewCycle={canStartNewCycle}
+                  isCurrentTurnChooser={isCurrentTurnChooser}
                   onOpenNewCycle={() => {
                     setEditingCycle(null);
                     setShowCycleModal(true);
@@ -516,13 +526,13 @@ export function App() {
                     setShowCycleModal(true);
                   }}
                   onCompleteCycle={async (c) => {
-                    await updateCycleStatus(c.id, 'completed');
+                    await updateCycleStatus(activeClub.id, c.id, 'completed');
                   }}
                   onReopenCycle={async (c) => {
-                    await updateCycleStatus(c.id, 'active');
+                    await updateCycleStatus(activeClub.id, c.id, 'active');
                   }}
-                  onDeleteCycle={async (c) => {
-                    await deleteReadingCycle(activeClub.id, c.id);
+                  onDeleteCycle={async (c, confirmName) => {
+                    await deleteReadingCycle(activeClub.id, c.id, confirmName);
                     setSelectedCycleId(null);
                   }}
                   onSaveEntry={handleSaveEntry}
@@ -535,13 +545,16 @@ export function App() {
                   members={members}
                   currentUserId={authUser.uid}
                   isAdmin={isAdmin}
+                  isOwner={isOwner}
                   onInviteMember={async (payload) => {
                     await inviteClubMember(activeClub, payload, members);
                   }}
                   onToggleRole={async (member) => {
-                    await updateClubMember(activeClub, member, {
-                      role: member.role === 'admin' ? 'member' : 'admin',
-                    });
+                    await changeClubMemberRole(
+                      activeClub.id,
+                      member.id,
+                      member.role === 'admin' ? 'member' : 'admin'
+                    );
                   }}
                   onRemoveMember={async (member, confirmName) => {
                     await removeClubMember(activeClub, member, confirmName);
@@ -590,6 +603,9 @@ export function App() {
                   theme={theme}
                   club={activeClub}
                   fields={fields}
+                  members={members}
+                  currentUserId={authUser.uid}
+                  isOwner={isOwner}
                   onSaveClubSettings={async (updates) => {
                     await updateClubSettings(activeClub.id, updates);
                   }}
@@ -598,6 +614,14 @@ export function App() {
                   }}
                   onToggleArchiveField={async (field) => {
                     await deleteOrArchiveClubField(field, false);
+                  }}
+                  onTransferOwnership={async (targetMemberId, confirmClubName) => {
+                    await transferClubOwnership(activeClub.id, targetMemberId, confirmClubName);
+                  }}
+                  onDeleteClub={async (confirmClubName) => {
+                    await deleteClub(activeClub.id, confirmClubName);
+                    setActiveTab('book');
+                    setSelectedCycleId(null);
                   }}
                 />
               )}
@@ -638,6 +662,8 @@ export function App() {
           club={activeClub}
           members={members}
           currentUserId={authUser.uid}
+          isAdmin={isAdmin}
+          currentMember={currentMember}
           editingCycle={editingCycle}
           suggestedChooser={suggestedChooser}
           onSave={handleSaveCycle}

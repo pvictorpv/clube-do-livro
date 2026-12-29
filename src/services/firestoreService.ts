@@ -338,8 +338,6 @@ export async function updateClubSettings(
       | 'accentTheme'
       | 'rotationOrder'
       | 'currentRotationIndex'
-      | 'adminIds'
-      | 'memberIds'
     >
   >
 ): Promise<void> {
@@ -402,53 +400,51 @@ export async function inviteClubMember(
   }
 }
 
-export async function updateClubMember(
-  club: Club,
-  member: ClubMember,
-  updates: Partial<Pick<ClubMember, 'name' | 'email' | 'phone' | 'role' | 'remindersEnabled'>>
+export async function changeClubMemberRole(
+  clubId: string,
+  memberId: string,
+  role: 'admin' | 'member'
 ): Promise<void> {
-  const now = new Date().toISOString();
-  const { email, phone, ...publicUpdates } = updates;
-  try {
-    const batch = writeBatch(db);
-    if (Object.keys(publicUpdates).length > 0) {
-      batch.update(doc(db, 'clubMembers', member.id), {
-        ...publicUpdates,
-        updatedAt: now,
-      });
-    }
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clubs/${clubId}/members/role`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ memberId, role }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível alterar o papel do membro.');
+  }
+}
 
-    if (email !== undefined || phone !== undefined) {
-      batch.set(
-        doc(db, 'clubMemberContacts', member.id),
-        {
-          id: member.id,
-          clubId: club.id,
-          ...(member.userId ? { userId: member.userId } : {}),
-          ...(email !== undefined ? { email: email.trim().toLowerCase() } : {}),
-          ...(phone !== undefined ? { phone: phone.trim() } : {}),
-          updatedAt: now,
-        },
-        { merge: true }
-      );
-    }
+export async function transferClubOwnership(
+  clubId: string,
+  targetMemberId: string,
+  confirmClubName: string
+): Promise<{ transferred: boolean; newOwnerName: string }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clubs/${clubId}/transfer-ownership`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ targetMemberId, confirmClubName }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível transferir a propriedade do clube.');
+  }
+  return data;
+}
 
-    if (updates.role && member.userId) {
-      const nextAdmins = new Set(club.adminIds);
-      if (updates.role === 'admin') {
-        nextAdmins.add(member.userId);
-      } else if (member.userId !== club.ownerId) {
-        nextAdmins.delete(member.userId);
-      }
-      batch.update(doc(db, 'clubs', club.id), {
-        adminIds: Array.from(nextAdmins),
-        updatedAt: now,
-      });
-    }
-
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `clubMembers/${member.id}`);
+export async function deleteClub(clubId: string, confirmClubName: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clubs/${clubId}`, {
+    method: 'DELETE',
+    headers,
+    body: JSON.stringify({ confirmClubName }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível excluir o clube.');
   }
 }
 
@@ -501,40 +497,49 @@ export async function deleteOrArchiveClubField(field: ClubField, permanent = fal
 
 export async function saveReadingCycle(
   cycle: Omit<ReadingCycle, 'id' | 'createdAt' | 'updatedAt'>,
-  existingId?: string,
-  previousActiveCycleId?: string
+  existingId?: string
 ): Promise<string> {
-  const ref = existingId ? doc(db, 'cycles', existingId) : doc(collection(db, 'cycles'));
+  // New cycle creation goes through the backend so admins AND the current-turn chooser are authorized atomically
+  if (!existingId) {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`/api/clubs/${cycle.clubId}/cycles`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        monthKey: cycle.monthKey,
+        chooserMemberId: cycle.chooserMemberId || '',
+        bookTitle: cycle.bookTitle,
+        bookAuthor: cycle.bookAuthor,
+        bookCoverUrl: cycle.bookCoverUrl || '',
+        bookSynopsis: cycle.bookSynopsis || '',
+        ...(cycle.bookPages ? { bookPages: cycle.bookPages } : {}),
+        bookPublishedYear: cycle.bookPublishedYear || '',
+        meetingDate: cycle.meetingDate,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Não foi possível criar o livro do mês.');
+    }
+    return data.cycleId;
+  }
+
+  // Editing an existing cycle's metadata (admin-only; status stays immutable on direct client write)
+  const ref = doc(db, 'cycles', existingId);
   const now = new Date().toISOString();
-  const sanitizedCycle: Omit<ReadingCycle, 'id' | 'createdAt' | 'updatedAt'> = {
-    ...cycle,
+  const { status: _status, ...editableFields } = cycle;
+  const sanitizedCycle = {
+    ...editableFields,
     bookTitle: cycle.bookTitle.trim().slice(0, 160),
     bookAuthor: cycle.bookAuthor.trim().slice(0, 120),
     bookCoverUrl: (cycle.bookCoverUrl || '').trim().slice(0, 600),
     bookSynopsis: (cycle.bookSynopsis || '').trim().slice(0, 2000),
-    bookPublishedYear: (cycle.bookPublishedYear || '').trim().slice(0, 16),
+    bookPublishedYear: (cycle.bookPublishedYear || '').trim().slice(0, 10),
     chooserName: (cycle.chooserName || 'Clube').trim().slice(0, 80),
   };
 
   try {
-    const batch = writeBatch(db);
-    if (sanitizedCycle.status === 'active' && previousActiveCycleId && previousActiveCycleId !== ref.id) {
-      batch.update(doc(db, 'cycles', previousActiveCycleId), {
-        status: 'completed',
-        updatedAt: now,
-      });
-    }
-    if (existingId) {
-      batch.update(ref, { ...sanitizedCycle, updatedAt: now });
-    } else {
-      batch.set(ref, {
-        ...sanitizedCycle,
-        id: ref.id,
-        createdAt: now,
-        updatedAt: now,
-      });
-    }
-    await batch.commit();
+    await updateDoc(ref, { ...sanitizedCycle, updatedAt: now });
     return ref.id;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `cycles/${ref.id}`);
@@ -542,24 +547,32 @@ export async function saveReadingCycle(
 }
 
 export async function updateCycleStatus(
+  clubId: string,
   cycleId: string,
-  status: ReadingCycle['status']
+  status: 'active' | 'completed'
 ): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'cycles', cycleId), {
-      status,
-      updatedAt: new Date().toISOString(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `cycles/${cycleId}`);
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clubs/${clubId}/cycles/${cycleId}/status`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ status }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível atualizar o status do ciclo.');
   }
 }
 
-export async function deleteReadingCycle(clubId: string, cycleId: string): Promise<void> {
+export async function deleteReadingCycle(
+  clubId: string,
+  cycleId: string,
+  confirmName: string
+): Promise<void> {
   const headers = await getAuthHeaders();
   const res = await fetch(`/api/clubs/${clubId}/cycles/${cycleId}`, {
     method: 'DELETE',
     headers,
+    body: JSON.stringify({ confirmName }),
   });
   const data = await res.json();
   if (!res.ok) {
@@ -625,7 +638,8 @@ export async function joinClubByCode(payload: {
 }
 
 export async function searchBooks(q: string): Promise<BookSearchResult[]> {
-  const res = await fetch(`/api/books/search?q=${encodeURIComponent(q)}`);
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/books/search?q=${encodeURIComponent(q)}`, { headers });
   if (!res.ok) return [];
   const data = await res.json();
   return Array.isArray(data.books) ? data.books : [];
@@ -633,8 +647,10 @@ export async function searchBooks(q: string): Promise<BookSearchResult[]> {
 
 export async function fetchBookPages(title: string, author: string): Promise<number | null> {
   try {
+    const headers = await getAuthHeaders();
     const res = await fetch(
-      `/api/books/pages?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}`
+      `/api/books/pages?title=${encodeURIComponent(title)}&author=${encodeURIComponent(author)}`,
+      { headers }
     );
     if (!res.ok) return null;
     const data = await res.json();

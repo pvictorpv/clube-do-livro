@@ -456,7 +456,7 @@ function isLatinScript(text) {
   return /^[A-Za-zÀ-ÖØ-öø-ÿ0-9\s.,'’\-()&]+$/.test(text);
 }
 
-app.get('/api/books/search', booksSearchLimiter, async (req, res) => {
+app.get('/api/books/search', requireAuth, booksSearchLimiter, async (req, res) => {
   const q = readStringField(typeof req.query.q === 'string' ? req.query.q : '', 120);
   if (q.length < 2) {
     return res.json({ books: [] });
@@ -567,7 +567,7 @@ app.get('/api/books/search', booksSearchLimiter, async (req, res) => {
   return res.json({ books: [] });
 });
 
-app.get('/api/books/pages', booksSearchLimiter, async (req, res) => {
+app.get('/api/books/pages', requireAuth, booksSearchLimiter, async (req, res) => {
   const rawTitle = readStringField(typeof req.query.title === 'string' ? req.query.title : '', 160);
   const rawAuthor = readStringField(typeof req.query.author === 'string' ? req.query.author : '', 120);
   if (!rawTitle) {
@@ -678,14 +678,14 @@ app.post('/api/clubs/join', requireAuth, joinClubLimiter, async (req, res) => {
       invitedContactMap.set(d.id, d.data());
     }
 
-    const userEmails = new Set(
-      [reminderEmail, String(req.user.email || '').toLowerCase()].filter(Boolean)
-    );
-    const matchedInvitedDocs = invitedSnap.docs.filter((d) => {
-      const contact = invitedContactMap.get(d.id);
-      const invitedEmail = String(contact?.email || d.data().email || '').trim().toLowerCase();
-      return userEmails.has(invitedEmail);
-    });
+    const verifiedAuthEmail = String(req.user.email || '').trim().toLowerCase();
+    const matchedInvitedDocs = verifiedAuthEmail
+      ? invitedSnap.docs.filter((d) => {
+          const contact = invitedContactMap.get(d.id);
+          const invitedEmail = String(contact?.email || d.data().email || '').trim().toLowerCase();
+          return invitedEmail === verifiedAuthEmail;
+        })
+      : [];
 
     const result = await adminDb.runTransaction(async (tx) => {
       const [freshClubSnap, existingMemberSnap] = await Promise.all([
@@ -808,6 +808,50 @@ app.post('/api/clubs/join', requireAuth, joinClubLimiter, async (req, res) => {
   }
 });
 
+const MONTHS_PT_SERVER = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+function formatMonthLabelServer(monthKey) {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!m) return monthKey;
+  return `${MONTHS_PT_SERVER[Number(m[2]) - 1] || m[2]} ${m[1]}`;
+}
+
+function getMonthDateRangeServer(monthKey) {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!m) {
+    const today = getTodayIsoSaoPaulo();
+    return { startDate: today, endDate: today };
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const mm = String(month).padStart(2, '0');
+  return {
+    startDate: `${year}-${mm}-01`,
+    endDate: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function computeMidpointDateServer(startIso, endIso) {
+  const start = Date.parse(`${startIso}T12:00:00Z`);
+  const end = Date.parse(`${endIso}T12:00:00Z`);
+  if (Number.isNaN(start) || Number.isNaN(end) || end <= start) return startIso;
+  return new Date(start + Math.round((end - start) / 2)).toISOString().slice(0, 10);
+}
+
 app.post('/api/clubs/:clubId/members/remove', requireAuth, async (req, res) => {
   try {
     const { clubId } = req.params;
@@ -838,15 +882,31 @@ app.post('/api/clubs/:clubId/members/remove', requireAuth, async (req, res) => {
       }
 
       const callerUid = req.user.uid;
+      const isCallerOwner = club.ownerId === callerUid;
       const isCallerAdmin = Array.isArray(club.adminIds) && club.adminIds.includes(callerUid);
       const isSelf = Boolean(member.userId && member.userId === callerUid);
+      const isTargetOwner = Boolean(member.userId && member.userId === club.ownerId);
+      const isTargetAdmin =
+        member.role === 'admin' ||
+        Boolean(member.userId && Array.isArray(club.adminIds) && club.adminIds.includes(member.userId));
 
       if (!isCallerAdmin && !isSelf) {
         throw Object.assign(new Error('Sem permissão para excluir este membro.'), { status: 403 });
       }
 
-      if (member.userId && member.userId === club.ownerId) {
-        throw Object.assign(new Error('O criador do clube não pode ser removido.'), { status: 400 });
+      if (isTargetOwner) {
+        throw Object.assign(
+          new Error('O criador do clube não pode ser removido. Transfira a propriedade ou exclua o clube.'),
+          { status: 400 }
+        );
+      }
+
+      // Only the club owner may remove another administrator
+      if (!isSelf && isTargetAdmin && !isCallerOwner) {
+        throw Object.assign(
+          new Error('Apenas o criador do clube pode excluir outro administrador.'),
+          { status: 403 }
+        );
       }
 
       const expectedName = String(member.name || '').trim().toLowerCase();
@@ -907,34 +967,495 @@ app.post('/api/clubs/:clubId/members/remove', requireAuth, async (req, res) => {
   }
 });
 
-// Admin-only cycle deletion that also cleans up entries and orphaned reminderLogs
-app.delete('/api/clubs/:clubId/cycles/:cycleId', requireAuth, async (req, res) => {
+// Change member role (promote: any club admin; demote: club owner only, or admin stepping down voluntarily)
+app.post('/api/clubs/:clubId/members/role', requireAuth, async (req, res) => {
   try {
-    const { clubId, cycleId } = req.params;
-    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+    const { clubId } = req.params;
+    const targetMemberId = readStringField(req.body?.memberId, 128);
+    const nextRole = readStringField(req.body?.role, 16);
+
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(targetMemberId)) {
+      return res.status(400).json({ error: 'Identificador inválido.' });
+    }
+    if (nextRole !== 'admin' && nextRole !== 'member') {
+      return res.status(400).json({ error: 'Papel inválido.' });
+    }
+
+    const clubRef = adminDb.collection('clubs').doc(clubId);
+    const memberRef = adminDb.collection('clubMembers').doc(targetMemberId);
+
+    await adminDb.runTransaction(async (tx) => {
+      const [clubSnap, memberSnap] = await Promise.all([tx.get(clubRef), tx.get(memberRef)]);
+      if (!clubSnap.exists) {
+        throw Object.assign(new Error('Clube não encontrado.'), { status: 404 });
+      }
+      if (!memberSnap.exists) {
+        throw Object.assign(new Error('Membro não encontrado.'), { status: 404 });
+      }
+
+      const club = clubSnap.data();
+      const member = memberSnap.data();
+      if (member.clubId !== clubId) {
+        throw Object.assign(new Error('Membro não pertence a este clube.'), { status: 400 });
+      }
+      if (
+        member.status !== 'active' ||
+        !member.userId ||
+        !Array.isArray(club.memberIds) ||
+        !club.memberIds.includes(member.userId)
+      ) {
+        throw Object.assign(
+          new Error('Apenas membros ativos deste clube podem ter o papel alterado.'),
+          { status: 400 }
+        );
+      }
+
+      const callerUid = req.user.uid;
+      const isCallerOwner = club.ownerId === callerUid;
+      const isCallerAdmin = Array.isArray(club.adminIds) && club.adminIds.includes(callerUid);
+      const isSelf = member.userId === callerUid;
+
+      if (!isCallerAdmin) {
+        throw Object.assign(new Error('Apenas administradores podem alterar papéis.'), { status: 403 });
+      }
+      if (member.userId === club.ownerId) {
+        throw Object.assign(
+          new Error('O papel do criador do clube não pode ser alterado.'),
+          { status: 400 }
+        );
+      }
+      if (nextRole === 'member' && !isCallerOwner && !isSelf) {
+        throw Object.assign(
+          new Error('Apenas o criador do clube pode tirar o admin de outro administrador.'),
+          { status: 403 }
+        );
+      }
+
+      const nextAdmins = new Set(Array.isArray(club.adminIds) ? club.adminIds : []);
+      if (nextRole === 'admin') {
+        nextAdmins.add(member.userId);
+      } else {
+        nextAdmins.delete(member.userId);
+      }
+      nextAdmins.add(club.ownerId);
+
+      const now = new Date().toISOString();
+      tx.update(memberRef, { role: nextRole, updatedAt: now });
+      tx.update(clubRef, { adminIds: Array.from(nextAdmins), updatedAt: now });
+    });
+
+    return res.json({ ok: true, role: nextRole });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/members/role error:', err);
+    return res
+      .status(err.status || 500)
+      .json({ error: err.message || 'Não foi possível alterar o papel do membro.' });
+  }
+});
+
+// Transfer club ownership (owner-only, scoped to this club)
+app.post('/api/clubs/:clubId/transfer-ownership', requireAuth, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    const targetMemberId = readStringField(req.body?.targetMemberId, 128);
+    const confirmClubName = readStringField(req.body?.confirmClubName, 120);
+
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(targetMemberId)) {
       return res.status(400).json({ error: 'Identificador inválido.' });
     }
 
-    const [clubSnap, cycleSnap] = await Promise.all([
-      adminDb.collection('clubs').doc(clubId).get(),
-      adminDb.collection('cycles').doc(cycleId).get(),
-    ]);
+    const clubRef = adminDb.collection('clubs').doc(clubId);
+    const targetMemberRef = adminDb.collection('clubMembers').doc(targetMemberId);
 
+    const outcome = await adminDb.runTransaction(async (tx) => {
+      const [clubSnap, targetSnap] = await Promise.all([tx.get(clubRef), tx.get(targetMemberRef)]);
+      if (!clubSnap.exists) {
+        throw Object.assign(new Error('Clube não encontrado.'), { status: 404 });
+      }
+      if (!targetSnap.exists) {
+        throw Object.assign(new Error('Membro escolhido não encontrado.'), { status: 404 });
+      }
+
+      const club = clubSnap.data();
+      const target = targetSnap.data();
+
+      if (club.ownerId !== req.user.uid) {
+        throw Object.assign(
+          new Error('Apenas o criador deste clube pode transferir a propriedade.'),
+          { status: 403 }
+        );
+      }
+      if (
+        target.clubId !== clubId ||
+        target.status !== 'active' ||
+        !target.userId ||
+        !Array.isArray(club.memberIds) ||
+        !club.memberIds.includes(target.userId)
+      ) {
+        throw Object.assign(
+          new Error('Escolha um membro ativo deste clube para receber a propriedade.'),
+          { status: 400 }
+        );
+      }
+      if (target.userId === club.ownerId) {
+        throw Object.assign(new Error('Você já é o criador deste clube.'), { status: 400 });
+      }
+
+      const expectedClubName = String(club.name || '').trim().toLowerCase();
+      if (!expectedClubName || confirmClubName.toLowerCase() !== expectedClubName) {
+        throw Object.assign(
+          new Error(`Digite exatamente "${club.name}" para confirmar a transferência.`),
+          { status: 400 }
+        );
+      }
+
+      const nextAdmins = new Set(Array.isArray(club.adminIds) ? club.adminIds : []);
+      nextAdmins.add(target.userId);
+      nextAdmins.add(club.ownerId);
+
+      const nextMembers = new Set(Array.isArray(club.memberIds) ? club.memberIds : []);
+      nextMembers.add(target.userId);
+
+      const now = new Date().toISOString();
+      tx.update(clubRef, {
+        ownerId: target.userId,
+        adminIds: Array.from(nextAdmins),
+        memberIds: Array.from(nextMembers),
+        updatedAt: now,
+      });
+      tx.update(targetMemberRef, {
+        role: 'admin',
+        updatedAt: now,
+      });
+
+      return { newOwnerName: target.name, newOwnerId: target.userId };
+    });
+
+    return res.json({ transferred: true, ...outcome });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/transfer-ownership error:', err);
+    return res
+      .status(err.status || 500)
+      .json({ error: err.message || 'Não foi possível transferir a propriedade.' });
+  }
+});
+
+// Delete entire club and all club-scoped sub-collections (owner-only)
+app.delete('/api/clubs/:clubId', requireAuth, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    const confirmClubName = readStringField(req.body?.confirmClubName, 120);
+
+    if (!SAFE_DOC_ID_REGEX.test(clubId)) {
+      return res.status(400).json({ error: 'Identificador de clube inválido.' });
+    }
+
+    const clubRef = adminDb.collection('clubs').doc(clubId);
+    const clubSnap = await clubRef.get();
     if (!clubSnap.exists) {
       return res.status(404).json({ error: 'Clube não encontrado.' });
     }
-    if (!cycleSnap.exists) {
-      return res.status(404).json({ error: 'Ciclo não encontrado.' });
-    }
 
     const club = clubSnap.data();
+    if (club.ownerId !== req.user.uid) {
+      return res.status(403).json({ error: 'Apenas o criador deste clube pode excluí-lo.' });
+    }
+
+    const expectedClubName = String(club.name || '').trim().toLowerCase();
+    if (!expectedClubName || confirmClubName.toLowerCase() !== expectedClubName) {
+      return res.status(400).json({
+        error: `Digite exatamente "${club.name}" para confirmar a exclusão do clube.`,
+      });
+    }
+
+    const [membersSnap, contactsSnap, fieldsSnap, cyclesSnap, entriesSnap, logsSnap] =
+      await Promise.all([
+        adminDb.collection('clubMembers').where('clubId', '==', clubId).get(),
+        adminDb.collection('clubMemberContacts').where('clubId', '==', clubId).get(),
+        adminDb.collection('clubFields').where('clubId', '==', clubId).get(),
+        adminDb.collection('cycles').where('clubId', '==', clubId).get(),
+        adminDb.collection('entries').where('clubId', '==', clubId).get(),
+        adminDb.collection('reminderLogs').where('clubId', '==', clubId).get(),
+      ]);
+
+    const refs = [
+      clubRef,
+      ...membersSnap.docs.map((d) => d.ref),
+      ...contactsSnap.docs.map((d) => d.ref),
+      ...fieldsSnap.docs.map((d) => d.ref),
+      ...cyclesSnap.docs.map((d) => d.ref),
+      ...entriesSnap.docs.map((d) => d.ref),
+      ...logsSnap.docs.map((d) => d.ref),
+    ];
+
+    for (let i = 0; i < refs.length; i += 400) {
+      const batch = adminDb.batch();
+      for (const ref of refs.slice(i, i + 400)) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    return res.json({ deleted: true, clubId });
+  } catch (err) {
+    console.error('DELETE /api/clubs/:clubId error:', err);
+    return res.status(500).json({ error: 'Não foi possível excluir o clube agora.' });
+  }
+});
+
+// Create a new monthly reading cycle (allowed for club admins OR the current-turn chooser when no cycle is active)
+app.post('/api/clubs/:clubId/cycles', requireAuth, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    if (!SAFE_DOC_ID_REGEX.test(clubId)) {
+      return res.status(400).json({ error: 'Identificador de clube inválido.' });
+    }
+
+    const monthKey = readStringField(req.body?.monthKey, 16);
+    const meetingDate = readStringField(req.body?.meetingDate, 20);
+    const bookTitle = readStringField(req.body?.bookTitle, 160);
+    const bookAuthor = readStringField(req.body?.bookAuthor, 120);
+    const rawBookCoverUrl = readStringField(req.body?.bookCoverUrl, 600);
+    const bookCoverUrl =
+      rawBookCoverUrl && /^https?:\/\//i.test(rawBookCoverUrl) ? rawBookCoverUrl : '';
+    const bookSynopsis = readStringField(req.body?.bookSynopsis, 2000);
+    const bookPublishedYear = readStringField(req.body?.bookPublishedYear, 10);
+    const requestedChooserId = readStringField(req.body?.chooserMemberId, 160);
+    const rawPages = req.body?.bookPages;
+    const bookPages =
+      typeof rawPages === 'number' && Number.isFinite(rawPages) && rawPages >= 1 && rawPages <= 10000
+        ? Math.round(rawPages)
+        : undefined;
+
+    if (!bookTitle || !bookAuthor) {
+      return res.status(400).json({ error: 'Selecione um livro com título e autor.' });
+    }
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+      return res.status(400).json({ error: 'Mês de referência inválido.' });
+    }
+    const minMonthKey = getTodayIsoSaoPaulo().slice(0, 7);
+    if (monthKey < minMonthKey) {
+      return res.status(400).json({ error: 'Não é possível escolher um mês que já passou.' });
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDate)) {
+      return res.status(400).json({ error: 'Informe um dia provável válido para o encontro.' });
+    }
+
+    const { startDate, endDate } = getMonthDateRangeServer(monthKey);
+    if (meetingDate < startDate) {
+      return res.status(400).json({ error: 'O dia provável do encontro não pode ser anterior ao início do mês.' });
+    }
+
+    const clubRef = adminDb.collection('clubs').doc(clubId);
+    const activeCyclesQuery = adminDb
+      .collection('cycles')
+      .where('clubId', '==', clubId)
+      .where('status', '==', 'active');
+    const membersSnap = await adminDb.collection('clubMembers').where('clubId', '==', clubId).get();
+    const membersList = membersSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const cycleRef = adminDb.collection('cycles').doc();
+
+    const created = await adminDb.runTransaction(async (tx) => {
+      const [clubSnap, activeCyclesSnap] = await Promise.all([
+        tx.get(clubRef),
+        tx.get(activeCyclesQuery),
+      ]);
+      if (!clubSnap.exists) {
+        throw Object.assign(new Error('Clube não encontrado.'), { status: 404 });
+      }
+      const club = clubSnap.data();
+      const callerUid = req.user.uid;
+      const isCallerMember = Array.isArray(club.memberIds) && club.memberIds.includes(callerUid);
+      if (!isCallerMember) {
+        throw Object.assign(new Error('Você não faz parte deste clube.'), { status: 403 });
+      }
+
+      const isCallerAdmin = Array.isArray(club.adminIds) && club.adminIds.includes(callerUid);
+      const callerMember = membersList.find((m) => m.userId === callerUid) || null;
+      const rotationOrder = Array.isArray(club.rotationOrder) ? club.rotationOrder : [];
+      const currentIdx =
+        rotationOrder.length > 0 ? Number(club.currentRotationIndex || 0) % rotationOrder.length : 0;
+      const currentTurnKey = rotationOrder[currentIdx];
+      const isCurrentTurnChooser = Boolean(
+        currentTurnKey && (currentTurnKey === callerUid || (callerMember && currentTurnKey === callerMember.id))
+      );
+
+      if (!isCallerAdmin && !isCurrentTurnChooser) {
+        throw Object.assign(
+          new Error('Apenas admins ou quem está da vez no rodízio podem escolher o livro do mês.'),
+          { status: 403 }
+        );
+      }
+
+      if (!isCallerAdmin && !activeCyclesSnap.empty) {
+        throw Object.assign(
+          new Error('Já existe um livro ativo em andamento. Aguarde o encerramento do mês atual.'),
+          { status: 409 }
+        );
+      }
+
+      // Non-admin current-turn chooser is always locked as the chooser
+      let chooserMember = callerMember;
+      if (isCallerAdmin && requestedChooserId) {
+        const found = membersList.find((m) => m.id === requestedChooserId);
+        if (found) chooserMember = found;
+      }
+
+      const now = new Date().toISOString();
+      for (const prevDoc of activeCyclesSnap.docs) {
+        tx.update(prevDoc.ref, { status: 'completed', updatedAt: now });
+      }
+
+      const newCycle = {
+        id: cycleRef.id,
+        clubId,
+        monthKey,
+        monthLabel: formatMonthLabelServer(monthKey),
+        chooserMemberId: chooserMember?.id || '',
+        chooserName: String(chooserMember?.name || 'Clube').slice(0, 80),
+        bookTitle,
+        bookAuthor,
+        bookCoverUrl,
+        bookSynopsis,
+        ...(bookPages ? { bookPages } : {}),
+        bookPublishedYear,
+        startDate,
+        midPeriodDate: computeMidpointDateServer(startDate, endDate),
+        meetingDate,
+        status: 'active',
+        createdBy: callerUid,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      tx.set(cycleRef, newCycle);
+
+      if (rotationOrder.length > 0) {
+        const nextRotationIndex = (currentIdx + 1) % rotationOrder.length;
+        tx.update(clubRef, { currentRotationIndex: nextRotationIndex, updatedAt: now });
+      }
+
+      return newCycle;
+    });
+
+    return res.status(201).json({ cycleId: created.id, cycle: created });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/cycles error:', err);
+    return res
+      .status(err.status || 500)
+      .json({ error: err.message || 'Não foi possível criar o livro do mês.' });
+  }
+});
+
+// Admin-only cycle status update (complete / reopen) with server-side early-closure check
+app.post('/api/clubs/:clubId/cycles/:cycleId/status', requireAuth, async (req, res) => {
+  try {
+    const { clubId, cycleId } = req.params;
+    const status = readStringField(req.body?.status, 16);
+
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+      return res.status(400).json({ error: 'Identificador inválido.' });
+    }
+    if (status !== 'completed' && status !== 'active') {
+      return res.status(400).json({ error: 'Status de ciclo inválido.' });
+    }
+
+    const clubSnap = await adminDb.collection('clubs').doc(clubId).get();
+    if (!clubSnap.exists) return res.status(404).json({ error: 'Clube não encontrado.' });
+
+    const club = clubSnap.data();
+    if (!Array.isArray(club.adminIds) || !club.adminIds.includes(req.user.uid)) {
+      return res.status(403).json({ error: 'Apenas administradores podem alterar o status do ciclo.' });
+    }
+
+    const cycleSnap = await adminDb.collection('cycles').doc(cycleId).get();
+    if (!cycleSnap.exists) return res.status(404).json({ error: 'Ciclo não encontrado.' });
+
     const cycle = cycleSnap.data();
     if (cycle.clubId !== clubId) {
       return res.status(400).json({ error: 'Ciclo não pertence a este clube.' });
     }
 
+    if (status === 'completed') {
+      const todayIso = getTodayIsoSaoPaulo();
+      const isBeforeMeeting = Boolean(cycle.meetingDate && todayIso < cycle.meetingDate);
+      if (isBeforeMeeting) {
+        const [membersSnap, entriesSnap] = await Promise.all([
+          adminDb.collection('clubMembers').where('clubId', '==', clubId).get(),
+          adminDb.collection('entries').where('cycleId', '==', cycleId).get(),
+        ]);
+        const activeMembers = membersSnap.docs
+          .map((d) => d.data())
+          .filter((m) => m.status === 'active' && Boolean(m.userId));
+        const finishedIds = new Set(
+          entriesSnap.docs
+            .map((d) => d.data())
+            .filter((e) => e.hasFinalSubmission && Number(e.rating) > 0)
+            .map((e) => e.userId)
+        );
+        const pending = activeMembers.filter((m) => !finishedIds.has(m.userId));
+        if (pending.length > 0) {
+          return res.status(400).json({
+            error: `Para encerrar antes do encontro, falta a opinião de: ${formatNameListPt(pending.map((m) => m.name))}.`,
+          });
+        }
+      }
+    }
+
+    await cycleSnap.ref.update({
+      status,
+      updatedAt: new Date().toISOString(),
+    });
+
+    return res.json({ ok: true, status });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/cycles/:cycleId/status error:', err);
+    return res.status(500).json({ error: 'Não foi possível atualizar o status do ciclo.' });
+  }
+});
+
+// Admin-only cycle deletion with server-side confirmName check + cleanup of entries and reminderLogs
+app.delete('/api/clubs/:clubId/cycles/:cycleId', requireAuth, async (req, res) => {
+  try {
+    const { clubId, cycleId } = req.params;
+    const confirmName = readStringField(req.body?.confirmName, 120);
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+      return res.status(400).json({ error: 'Identificador inválido.' });
+    }
+
+    const clubSnap = await adminDb.collection('clubs').doc(clubId).get();
+    if (!clubSnap.exists) {
+      return res.status(404).json({ error: 'Clube não encontrado.' });
+    }
+    const club = clubSnap.data();
     if (!Array.isArray(club.adminIds) || !club.adminIds.includes(req.user.uid)) {
       return res.status(403).json({ error: 'Apenas administradores podem excluir o livro do mês.' });
+    }
+
+    const callerMemberId = `${clubId}_${req.user.uid}`;
+    const [cycleSnap, callerMemberSnap] = await Promise.all([
+      adminDb.collection('cycles').doc(cycleId).get(),
+      adminDb.collection('clubMembers').doc(callerMemberId).get(),
+    ]);
+
+    if (!cycleSnap.exists) {
+      return res.status(404).json({ error: 'Ciclo não encontrado.' });
+    }
+
+    const cycle = cycleSnap.data();
+    if (cycle.clubId !== clubId) {
+      return res.status(400).json({ error: 'Ciclo não pertence a este clube.' });
+    }
+
+    const expectedCallerName = String(
+      callerMemberSnap.exists ? callerMemberSnap.data()?.name : req.user.name || ''
+    )
+      .trim()
+      .toLowerCase();
+    if (!expectedCallerName || confirmName.toLowerCase() !== expectedCallerName) {
+      return res.status(400).json({
+        error: 'Digite exatamente o seu nome no clube para confirmar a exclusão do livro.',
+      });
     }
 
     const [entriesSnap, logsSnap] = await Promise.all([
@@ -966,10 +1487,17 @@ app.delete('/api/clubs/:clubId/cycles/:cycleId', requireAuth, async (req, res) =
 app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, async (req, res) => {
   try {
     const { clubId, cycleId } = req.params;
-    const plan = await computeReminderPlan(clubId, cycleId);
-    if (!Array.isArray(plan.club.adminIds) || !plan.club.adminIds.includes(req.user.uid)) {
+    if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+      return res.status(400).json({ error: 'Identificador inválido.' });
+    }
+    const clubSnap = await adminDb.collection('clubs').doc(clubId).get();
+    if (!clubSnap.exists) return res.status(404).json({ error: 'Clube não encontrado.' });
+    const clubData = clubSnap.data();
+    if (!Array.isArray(clubData.adminIds) || !clubData.adminIds.includes(req.user.uid)) {
       return res.status(403).json({ error: 'Apenas administradores do clube podem gerenciar lembretes.' });
     }
+
+    const plan = await computeReminderPlan(clubId, cycleId);
 
     const appUrl = getAppBaseUrl();
     const sampleDeadlineName = plan.deadlinePending[0]?.name || 'Membro';
@@ -1004,13 +1532,20 @@ app.post(
   async (req, res) => {
     try {
       const { clubId, cycleId } = req.params;
+      if (!SAFE_DOC_ID_REGEX.test(clubId) || !SAFE_DOC_ID_REGEX.test(cycleId)) {
+        return res.status(400).json({ error: 'Identificador inválido.' });
+      }
+      const clubSnap = await adminDb.collection('clubs').doc(clubId).get();
+      if (!clubSnap.exists) return res.status(404).json({ error: 'Clube não encontrado.' });
+      const clubData = clubSnap.data();
+      if (!Array.isArray(clubData.adminIds) || !clubData.adminIds.includes(req.user.uid)) {
+        return res.status(403).json({ error: 'Apenas administradores do clube podem disparar lembretes.' });
+      }
+
       const type = 'deadline';
       const forceResend = Boolean(req.body?.forceResend);
 
       const plan = await computeReminderPlan(clubId, cycleId);
-      if (!Array.isArray(plan.club.adminIds) || !plan.club.adminIds.includes(req.user.uid)) {
-        return res.status(403).json({ error: 'Apenas administradores do clube podem disparar lembretes.' });
-      }
 
       const pendingList = plan.deadlinePending;
       const contributorsSummary = plan.deadlineSummary;

@@ -46,11 +46,13 @@ interface CurrentBookViewProps {
   currentUserId: string;
   currentMemberName: string;
   isAdmin: boolean;
+  canStartNewCycle: boolean;
+  isCurrentTurnChooser: boolean;
   onOpenNewCycle: () => void;
   onEditCycle: (cycle: ReadingCycle) => void;
   onCompleteCycle: (cycle: ReadingCycle) => Promise<void>;
   onReopenCycle: (cycle: ReadingCycle) => Promise<void>;
-  onDeleteCycle: (cycle: ReadingCycle) => Promise<void>;
+  onDeleteCycle: (cycle: ReadingCycle, confirmName: string) => Promise<void>;
   onSaveEntry: (payload: { values: Record<string, FieldValue> }) => Promise<void>;
 }
 
@@ -63,6 +65,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   currentUserId,
   currentMemberName,
   isAdmin,
+  canStartNewCycle,
+  isCurrentTurnChooser,
   onOpenNewCycle,
   onEditCycle,
   onCompleteCycle,
@@ -148,11 +152,13 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         </div>
         <h2 style={{ fontSize: '1.55rem', marginBottom: 8 }}>Nenhum livro escolhido ainda</h2>
         <p className="muted" style={{ maxWidth: '42ch', margin: '0 auto 20px' }}>
-          {isAdmin
-            ? 'Escolha o livro do mês pra começar a leitura.'
-            : 'Logo alguém do clube escolhe a leitura deste mês.'}
+          {!isAdmin && isCurrentTurnChooser
+            ? 'É a sua vez no rodízio! Escolha o livro deste mês.'
+            : canStartNewCycle
+              ? 'Escolha o livro do mês pra começar a leitura.'
+              : 'Logo quem está da vez escolhe a leitura deste mês.'}
         </p>
-        {isAdmin && (
+        {canStartNewCycle && (
           <button
             type="button"
             id="start-first-cycle-btn"
@@ -253,7 +259,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     setDeletingCycle(true);
     setDeleteError(null);
     try {
-      await onDeleteCycle(cycle);
+      await onDeleteCycle(cycle, deleteConfirmName.trim());
       setShowDeleteModal(false);
       setDeleteConfirmName('');
     } catch (err) {
@@ -267,6 +273,11 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!cycle) return;
+    if (cycle.status === 'completed') {
+      setFeedback({ type: 'error', text: 'Este mês já foi encerrado e está travado para edições.' });
+      return;
+    }
     setFeedback(null);
 
     const payloadValues: Record<string, FieldValue> = {};
@@ -309,7 +320,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       await onSaveEntry({ values: payloadValues });
       setFeedback({
         type: 'success',
-        text: 'Avaliação registrada! O caderno do mês foi desbloqueado abaixo.',
+        text: 'Opinião registrada! O que o pessoal achou já está liberado abaixo.',
       });
     } catch (err) {
       setFeedback({
@@ -322,13 +333,14 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   }
 
   const monthRange = getMonthDateRange(cycle.monthKey);
+  const isCompleted = cycle.status === 'completed';
 
   return (
     <div>
       <div className="catalog-header">
         <div>
           <span className="eyebrow">
-            {cycle.monthLabel} • {cycle.status === 'completed' ? 'Ciclo Encerrado' : 'Leitura Atual'}
+            {cycle.monthLabel} • {isCompleted ? 'Mês encerrado' : 'Leitura atual'}
           </span>
           <h1 className="page-title">{cycle.bookTitle}</h1>
         </div>
@@ -343,7 +355,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 <Edit3 size={14} />
                 <span>Editar ciclo</span>
               </button>
-              {cycle.status === 'active' ? (
+              {!isCompleted ? (
                 <button
                   type="button"
                   id="complete-cycle-btn"
@@ -356,7 +368,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                   title={
                     canCloseCycle
                       ? 'Encerrar este ciclo mensal'
-                      : `Para encerrar antecipadamente, falta a avaliação de: ${formatNameListPt(pendingReaders.map((m) => m.name))}`
+                      : `Para encerrar antes do encontro, falta a opinião de: ${formatNameListPt(pendingReaders.map((m) => m.name))}`
                   }
                 >
                   <CheckCircle2 size={14} />
@@ -387,21 +399,32 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 <Trash2 size={14} />
                 <span>Excluir livro</span>
               </button>
-              <button
-                type="button"
-                id="new-cycle-btn"
-                className="btn btn-primary btn-sm"
-                onClick={onOpenNewCycle}
-              >
-                <Plus size={14} />
-                <span>Novo mês</span>
-              </button>
             </>
+          )}
+          {canStartNewCycle && (
+            <button
+              type="button"
+              id="new-cycle-btn"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenNewCycle}
+            >
+              <Plus size={14} />
+              <span>{!isAdmin && isCurrentTurnChooser ? 'Escolher próximo livro' : 'Novo mês'}</span>
+            </button>
           )}
         </div>
       </div>
 
-      {isAdmin && cycle.status === 'active' && isBeforeMeeting && !allMembersFinished && (
+      {!isAdmin && isCurrentTurnChooser && canStartNewCycle && (
+        <div className="alert alert-info" role="status" style={{ marginBottom: 18 }}>
+          <span>
+            É a sua vez no rodízio! Clique em <strong>Escolher próximo livro</strong> lá em cima pra
+            abrir o novo mês.
+          </span>
+        </div>
+      )}
+
+      {isAdmin && !isCompleted && isBeforeMeeting && !allMembersFinished && (
         <div className="alert alert-info" role="status" style={{ marginBottom: 18 }}>
           <span>
             Dá pra encerrar antes do encontro quando todo mundo avaliar. Falta:{' '}
@@ -486,191 +509,217 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       </article>
 
       <div className="cycle-sections">
-        {/* Member Submission Form */}
+        {/* Member Submission Form (locked when cycle is completed) */}
         <section className="card">
-          <div style={{ marginBottom: 18 }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              marginBottom: isCompleted ? 10 : 18,
+            }}
+          >
             <h2 style={{ fontSize: '1.45rem' }}>Sua opinião</h2>
+            {isCompleted && (
+              <span className="badge">
+                <Lock size={12} /> Mês encerrado
+              </span>
+            )}
           </div>
 
-          {feedback && (
-            <div
-              className={`alert ${feedback.type === 'error' ? 'alert-error' : 'alert-success'}`}
-              role="alert"
-              style={{ marginBottom: 16 }}
-            >
-              {feedback.text}
+          {isCompleted ? (
+            <div className="alert alert-info" role="status">
+              <Lock size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+              <div>
+                Este mês já foi encerrado — as opiniões ficam travadas para consulta abaixo.
+                {isAdmin && ' Se precisar liberar novas edições, clique em Reabrir ciclo lá em cima.'}
+              </div>
             </div>
-          )}
+          ) : (
+            <>
+              {feedback && (
+                <div
+                  className={`alert ${feedback.type === 'error' ? 'alert-error' : 'alert-success'}`}
+                  role="alert"
+                  style={{ marginBottom: 16 }}
+                >
+                  {feedback.text}
+                </div>
+              )}
 
-          <form className="form-stack" onSubmit={handleSubmit} noValidate>
-            {reviewFields.map((field) => {
-              const val = formValues[field.key];
-              const isGroupField = field.type === 'rating' || field.type === 'quotes';
-              return (
-                <div className="field-group" key={field.id}>
-                  {isGroupField ? (
-                    <span className="field-label" id={`label-${field.key}`}>
-                      <span>{field.label}</span>
-                      {(field.required || field.isCore) && (
-                        <span className="field-required">Obrigatório</span>
+              <form className="form-stack" onSubmit={handleSubmit} noValidate>
+                {reviewFields.map((field) => {
+                  const val = formValues[field.key];
+                  const isGroupField = field.type === 'rating' || field.type === 'quotes';
+                  return (
+                    <div className="field-group" key={field.id}>
+                      {isGroupField ? (
+                        <span className="field-label" id={`label-${field.key}`}>
+                          <span>{field.label}</span>
+                          {(field.required || field.isCore) && (
+                            <span className="field-required">Obrigatório</span>
+                          )}
+                        </span>
+                      ) : (
+                        <label className="field-label" htmlFor={`field-${field.key}`}>
+                          <span>{field.label}</span>
+                          {(field.required || field.isCore) && (
+                            <span className="field-required">Obrigatório</span>
+                          )}
+                        </label>
                       )}
-                    </span>
-                  ) : (
-                    <label className="field-label" htmlFor={`field-${field.key}`}>
-                      <span>{field.label}</span>
-                      {(field.required || field.isCore) && (
-                        <span className="field-required">Obrigatório</span>
+                      {field.helperText && <p className="field-helper">{field.helperText}</p>}
+
+                      {field.type === 'rating' && (
+                        <div
+                          className="star-picker"
+                          role="radiogroup"
+                          aria-labelledby={`label-${field.key}`}
+                        >
+                          {[1, 2, 3, 4, 5].map((star) => {
+                            const current = Number(val || 0);
+                            const filled = star <= current;
+                            return (
+                              <button
+                                key={star}
+                                type="button"
+                                role="radio"
+                                aria-checked={current === star}
+                                id={`rating-star-${field.key}-${star}`}
+                                className={`star-btn ${filled ? 'filled' : ''}`}
+                                onClick={() => setFieldValue(field.key, star)}
+                                aria-label={`Nota ${star} de 5`}
+                              >
+                                <Star size={18} fill={filled ? 'currentColor' : 'none'} />
+                              </button>
+                            );
+                          })}
+                          <span className="mono muted" style={{ fontSize: '0.82rem', marginLeft: 6 }}>
+                            {Number(val || 0) > 0 ? `${val} / 5` : 'Escolha uma nota'}
+                          </span>
+                        </div>
                       )}
-                    </label>
-                  )}
-                  {field.helperText && <p className="field-helper">{field.helperText}</p>}
 
-                  {field.type === 'rating' && (
-                    <div
-                      className="star-picker"
-                      role="radiogroup"
-                      aria-labelledby={`label-${field.key}`}
-                    >
-                      {[1, 2, 3, 4, 5].map((star) => {
-                        const current = Number(val || 0);
-                        const filled = star <= current;
-                        return (
-                          <button
-                            key={star}
-                            type="button"
-                            role="radio"
-                            aria-checked={current === star}
-                            id={`rating-star-${field.key}-${star}`}
-                            className={`star-btn ${filled ? 'filled' : ''}`}
-                            onClick={() => setFieldValue(field.key, star)}
-                            aria-label={`Nota ${star} de 5`}
-                          >
-                            <Star size={18} fill={filled ? 'currentColor' : 'none'} />
-                          </button>
-                        );
-                      })}
-                      <span className="mono muted" style={{ fontSize: '0.82rem', marginLeft: 6 }}>
-                        {Number(val || 0) > 0 ? `${val} / 5` : 'Escolha uma nota'}
-                      </span>
-                    </div>
-                  )}
+                      {field.type === 'textarea' && (
+                        <textarea
+                          id={`field-${field.key}`}
+                          className="textarea"
+                          value={String(val || '')}
+                          onChange={(e) => setFieldValue(field.key, e.target.value)}
+                          placeholder="Pode falar sem filtro: o que curtiu ou não curtiu..."
+                        />
+                      )}
 
-                  {field.type === 'textarea' && (
-                    <textarea
-                      id={`field-${field.key}`}
-                      className="textarea"
-                      value={String(val || '')}
-                      onChange={(e) => setFieldValue(field.key, e.target.value)}
-                      placeholder="Pode falar sem filtro: o que curtiu ou não curtiu..."
-                    />
-                  )}
+                      {field.type === 'text' && (
+                        <input
+                          id={`field-${field.key}`}
+                          className="input"
+                          value={String(val || '')}
+                          onChange={(e) => setFieldValue(field.key, e.target.value)}
+                        />
+                      )}
 
-                  {field.type === 'text' && (
-                    <input
-                      id={`field-${field.key}`}
-                      className="input"
-                      value={String(val || '')}
-                      onChange={(e) => setFieldValue(field.key, e.target.value)}
-                    />
-                  )}
+                      {field.type === 'select' && (
+                        <select
+                          id={`field-${field.key}`}
+                          className="select"
+                          value={String(val || '')}
+                          onChange={(e) => setFieldValue(field.key, e.target.value)}
+                        >
+                          <option value="">Selecione...</option>
+                          {(field.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      )}
 
-                  {field.type === 'select' && (
-                    <select
-                      id={`field-${field.key}`}
-                      className="select"
-                      value={String(val || '')}
-                      onChange={(e) => setFieldValue(field.key, e.target.value)}
-                    >
-                      <option value="">Selecione...</option>
-                      {(field.options || []).map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                      {field.type === 'boolean' && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                          <input
+                            id={`field-${field.key}`}
+                            type="checkbox"
+                            checked={Boolean(val)}
+                            onChange={(e) => setFieldValue(field.key, e.target.checked)}
+                          />
+                          <span>Sim</span>
+                        </label>
+                      )}
 
-                  {field.type === 'boolean' && (
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                      <input
-                        id={`field-${field.key}`}
-                        type="checkbox"
-                        checked={Boolean(val)}
-                        onChange={(e) => setFieldValue(field.key, e.target.checked)}
-                      />
-                      <span>Sim</span>
-                    </label>
-                  )}
-
-                  {field.type === 'quotes' && (
-                    <div className="form-stack" style={{ gap: 10 }}>
-                      {(Array.isArray(val) ? (val as QuoteItem[]) : [{ text: '', page: '' }]).map(
-                        (q, idx) => (
-                          <div className="quote-editor-row" key={idx}>
-                            <textarea
-                              id={`quote-text-${field.key}-${idx}`}
-                              aria-label={`Passagem ${idx + 1}`}
-                              className="textarea"
-                              style={{ minHeight: 74, fontFamily: 'var(--font-serif)', fontSize: '1rem' }}
-                              placeholder="Aquele trecho que deu vontade de sublinhar..."
-                              value={q.text}
-                              onChange={(e) =>
-                                updateQuoteRow(field.key, idx, { text: e.target.value })
-                              }
-                            />
-                            <input
-                              className="input"
-                              aria-label={`Página ou capítulo da passagem ${idx + 1} (opcional)`}
-                              placeholder="Pág. / cap."
-                              value={q.page || ''}
-                              onChange={(e) =>
-                                updateQuoteRow(field.key, idx, { page: e.target.value })
-                              }
-                              maxLength={24}
-                            />
+                      {field.type === 'quotes' && (
+                        <div className="form-stack" style={{ gap: 10 }}>
+                          {(Array.isArray(val) ? (val as QuoteItem[]) : [{ text: '', page: '' }]).map(
+                            (q, idx) => (
+                              <div className="quote-editor-row" key={idx}>
+                                <textarea
+                                  id={`quote-text-${field.key}-${idx}`}
+                                  aria-label={`Passagem ${idx + 1}`}
+                                  className="textarea"
+                                  style={{ minHeight: 74, fontFamily: 'var(--font-serif)', fontSize: '1rem' }}
+                                  placeholder="Aquele trecho que deu vontade de sublinhar..."
+                                  value={q.text}
+                                  onChange={(e) =>
+                                    updateQuoteRow(field.key, idx, { text: e.target.value })
+                                  }
+                                />
+                                <input
+                                  className="input"
+                                  aria-label={`Página ou capítulo da passagem ${idx + 1} (opcional)`}
+                                  placeholder="Pág. / cap."
+                                  value={q.page || ''}
+                                  onChange={(e) =>
+                                    updateQuoteRow(field.key, idx, { page: e.target.value })
+                                  }
+                                  maxLength={24}
+                                />
+                                <button
+                                  type="button"
+                                  className="icon-btn"
+                                  onClick={() => removeQuoteRow(field.key, idx)}
+                                  aria-label="Remover trecho"
+                                  title="Remover trecho"
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </div>
+                            )
+                          )}
+                          <div>
                             <button
                               type="button"
-                              className="icon-btn"
-                              onClick={() => removeQuoteRow(field.key, idx)}
-                              aria-label="Remover trecho"
-                              title="Remover trecho"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => addQuoteRow(field.key)}
                             >
-                              <Trash2 size={15} />
+                              <Plus size={14} />
+                              <span>Mais um trecho</span>
                             </button>
                           </div>
-                        )
+                        </div>
                       )}
-                      <div>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => addQuoteRow(field.key)}
-                        >
-                          <Plus size={14} />
-                          <span>Mais um trecho</span>
-                        </button>
-                      </div>
                     </div>
-                  )}
-                </div>
-              );
-            })}
+                  );
+                })}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
-              <button
-                type="submit"
-                id="submit-entry-btn"
-                className="btn btn-primary"
-                disabled={saving}
-              >
-                {saving
-                  ? 'Salvando...'
-                  : myEntry?.hasFinalSubmission
-                    ? 'Atualizar opinião'
-                    : 'Enviar minha opinião'}
-              </button>
-            </div>
-          </form>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 4 }}>
+                  <button
+                    type="submit"
+                    id="submit-entry-btn"
+                    className="btn btn-primary"
+                    disabled={saving}
+                  >
+                    {saving
+                      ? 'Salvando...'
+                      : myEntry?.hasFinalSubmission
+                        ? 'Atualizar opinião'
+                        : 'Enviar minha opinião'}
+                  </button>
+                </div>
+              </form>
+            </>
+          )}
         </section>
 
         {/* Family Final Reviews (Anti-Spoiler Sealed or Unlocked) */}
