@@ -19,7 +19,6 @@ interface RotationViewProps {
   onInviteMember: (payload: {
     name: string;
     email: string;
-    phone?: string;
     role: 'admin' | 'member';
   }) => Promise<void>;
   onToggleRole: (member: ClubMember) => Promise<void>;
@@ -37,7 +36,6 @@ export const RotationView: React.FC<RotationViewProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
   const [role, setRole] = useState<'member' | 'admin'>('member');
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -96,12 +94,10 @@ export const RotationView: React.FC<RotationViewProps> = ({
       await onInviteMember({
         name: name.trim(),
         email: email.trim().toLowerCase(),
-        phone: phone.trim(),
         role,
       });
       setName('');
       setEmail('');
-      setPhone('');
       setRole('member');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao adicionar membro.');
@@ -163,14 +159,11 @@ export const RotationView: React.FC<RotationViewProps> = ({
                           <span className="badge">Aguardando 1.º acesso</span>
                         )}
                       </div>
-                      {(member.email || member.phone) && (
+                      {member.email && (
                         <div className="muted" style={{ fontSize: '0.8rem', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                          {member.email && (
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <Mail size={12} /> {member.email}
-                            </span>
-                          )}
-                          {member.phone && <span>WhatsApp: {member.phone}</span>}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                            <Mail size={12} /> {member.email}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -281,34 +274,19 @@ export const RotationView: React.FC<RotationViewProps> = ({
                 </div>
               </div>
 
-              <div className="form-grid-2">
-                <div className="field-group">
-                  <label className="field-label" htmlFor="invite-phone">
-                    WhatsApp (opcional, para atalho manual)
-                  </label>
-                  <input
-                    id="invite-phone"
-                    className="input"
-                    placeholder="Ex.: 11 99999-9999"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    maxLength={30}
-                  />
-                </div>
-                <div className="field-group">
-                  <label className="field-label" htmlFor="invite-role">
-                    Papel no clube
-                  </label>
-                  <select
-                    id="invite-role"
-                    className="select"
-                    value={role}
-                    onChange={(e) => setRole(e.target.value as 'member' | 'admin')}
-                  >
-                    <option value="member">Membro</option>
-                    <option value="admin">Administrador</option>
-                  </select>
-                </div>
+              <div className="field-group" style={{ maxWidth: 280 }}>
+                <label className="field-label" htmlFor="invite-role">
+                  Papel no clube
+                </label>
+                <select
+                  id="invite-role"
+                  className="select"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as 'member' | 'admin')}
+                >
+                  <option value="member">Membro</option>
+                  <option value="admin">Administrador</option>
+                </select>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

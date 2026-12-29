@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Mail, MessageCircle, RefreshCw, Send } from 'lucide-react';
-import { formatDateBr, getWhatsAppLink } from '../constants/defaultFields';
+import { CheckCircle2, Clock, Mail, RefreshCw, Send } from 'lucide-react';
+import { formatDateBr } from '../constants/defaultFields';
 import { fetchReminderPreview, sendCycleReminders } from '../services/firestoreService';
 import type { Club, ReadingCycle, ReminderPreviewResponse } from '../types';
 
@@ -134,40 +134,27 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
             </p>
           ) : (
             <div className="ledger-list">
-              {block.pending.map((p) => {
-                const waText = `Oi, ${p.name.split(' ')[0]}! ${block.contributorsSummary} Que tal participar no ${club.name} sobre "${cycle.bookTitle}"?`;
-                return (
-                  <div className="ledger-row" key={`${type}-${p.memberId}`}>
-                    <div>
-                      <strong style={{ fontSize: '0.9rem' }}>{p.name}</strong>
-                      <div className="muted" style={{ fontSize: '0.8rem' }}>
-                        {p.email || 'Sem e-mail cadastrado'}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {p.alreadyNotified ? (
-                        <span className="badge badge-success">
-                          <CheckCircle2 size={12} /> Já notificado
-                        </span>
-                      ) : (
-                        <span className="badge badge-warning">
-                          <Clock size={12} /> Aguardando envio
-                        </span>
-                      )}
-                      <a
-                        href={getWhatsAppLink(p.phone, waText)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn btn-secondary btn-sm"
-                        title="Abrir mensagem pronta no WhatsApp (opcional)"
-                      >
-                        <MessageCircle size={13} />
-                        <span>WhatsApp</span>
-                      </a>
+              {block.pending.map((p) => (
+                <div className="ledger-row" key={`${type}-${p.memberId}`}>
+                  <div>
+                    <strong style={{ fontSize: '0.9rem' }}>{p.name}</strong>
+                    <div className="muted" style={{ fontSize: '0.8rem' }}>
+                      {p.email || 'Sem e-mail cadastrado'}
                     </div>
                   </div>
-                );
-              })}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {p.alreadyNotified ? (
+                      <span className="badge badge-success">
+                        <CheckCircle2 size={12} /> Já notificado
+                      </span>
+                    ) : (
+                      <span className="badge badge-warning">
+                        <Clock size={12} /> Aguardando envio
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
@@ -234,16 +221,16 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
           {renderReminderCard(
             'mid_period',
             '1.º Lembrete — Metade do período',
-            'Enviado apenas para quem ainda não cadastrou nada no clube neste ciclo (nem primeiras impressões, nem avaliação final).',
-            `Data sugerida: ${formatDateBr(data.midPeriod.date)}`,
+            'Enviado automaticamente na metade do ciclo apenas para quem ainda não cadastrou nada no clube (nem primeiras impressões, nem avaliação final).',
+            `Metade do período (automático): ${formatDateBr(data.midPeriod.date)}`,
             data.midPeriod
           )}
 
           {renderReminderCard(
             'deadline',
             '2.º Lembrete — Perto do fim do prazo',
-            `Enviado ${data.deadline.daysBefore} dia(s) antes da reunião apenas para quem ainda não concluiu a avaliação final obrigatória.`,
-            `Reunião em ${formatDateBr(data.deadline.meetingDate)}`,
+            `Enviado ${data.deadline.daysBefore} dia(s) antes do dia provável da reunião apenas para quem ainda não concluiu a avaliação final obrigatória.`,
+            `Dia provável da reunião: ${formatDateBr(data.deadline.meetingDate)}`,
             data.deadline
           )}
 

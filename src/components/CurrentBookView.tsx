@@ -8,7 +8,6 @@ import {
   ExternalLink,
   Feather,
   Lock,
-  MapPin,
   Plus,
   Quote,
   Star,
@@ -344,31 +343,12 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               <div className="meeting-details">
                 <span className="meeting-title">
                   <Calendar size={15} color="var(--accent)" />
-                  Reunião de debate: {formatDateBr(cycle.meetingDate)}
-                  {cycle.meetingTime ? ` às ${cycle.meetingTime}` : ''}
+                  Dia provável da reunião: {formatDateBr(cycle.meetingDate)}
                 </span>
                 <span className="meeting-sub">
-                  {cycle.meetingLocation ? (
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                      <MapPin size={13} />{' '}
-                      {cycle.meetingLocation.startsWith('http') ? (
-                        <a href={cycle.meetingLocation} target="_blank" rel="noopener noreferrer">
-                          Link da reunião
-                        </a>
-                      ) : (
-                        cycle.meetingLocation
-                      )}
-                    </span>
-                  ) : (
-                    'Local ou link a definir'
-                  )}
-                  {cycle.midPeriodDate && ` • Metade do ciclo: ${formatDateBr(cycle.midPeriodDate)}`}
+                  Início da leitura: {formatDateBr(cycle.startDate)}
+                  {cycle.midPeriodDate && ` • Lembrete de meio de ciclo: ${formatDateBr(cycle.midPeriodDate)}`}
                 </span>
-                {cycle.meetingNotes && (
-                  <span className="muted" style={{ fontSize: '0.8rem' }}>
-                    {cycle.meetingNotes}
-                  </span>
-                )}
               </div>
 
               <div className="meeting-actions">

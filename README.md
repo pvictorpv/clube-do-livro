@@ -7,14 +7,14 @@ Aplicação web minimalista (com modos **claro** e **escuro**) para organizar um
 - **Multi-clube escalável:** crie quantos clubes quiser, cada um com código de convite próprio, tema de encadernação, membros, administradores, rodízio e regras independentes.
 - **Acesso com Google + E-mail de lembretes:** login rápido com conta Google e campo configurável de e-mail para receber os lembretes do clube.
 - **Rodízio mensal configurável:** fila ordenada de quem escolhe o livro a cada mês, com reordenação e troca de vez pelos administradores.
-- **Livro do mês e reunião de debate:** busca automática de capa, autor, páginas e sinopse (Google Books / Open Library) + agendamento da reunião com botões **Google Agenda** e download `.ics`.
+- **Livro do mês e dia provável da reunião:** busca automática de capa, autor, páginas e sinopse (com edição manual opcional) e registro do dia provável do encontro com **Google Agenda** e download `.ics`.
 - **Avaliação sem spoilers:** nota de 1 a 5 estrelas, breve avaliação e ao menos uma passagem marcante (com página/capítulo opcional). As avaliações dos demais membros só são reveladas após o envio da própria avaliação.
 - **Campos customizáveis por clube:** cada clube já nasce com *Primeiras impressões*, *Nota (1 a 5)*, *Breve avaliação* e *Passagens marcantes*, e administradores podem criar novos campos, alterar obrigatoriedade, reordenar ou arquivar campos sem perder histórico.
 - **Acervo & Estatísticas:** ranking dos livros mais bem avaliados, média geral, total lido no ano e mural de passagens marcantes.
 - **Lembretes por e-mail (máx. 2 por ciclo):**
-  1. **Metade do período:** enviado apenas para quem ainda não cadastrou nada no ciclo.
+  1. **Metade do período (calculado automaticamente):** enviado apenas para quem ainda não cadastrou nada no ciclo.
   2. **Perto do fim do prazo:** enviado apenas para quem ainda não enviou a avaliação final.
-  Ambos incluem mensagem de incentivo e o resumo de quem já contribuiu, com proteção anti-duplicidade e atalho opcional de 1 clique para WhatsApp.
+  Ambos incluem mensagem de incentivo e o resumo de quem já contribuiu, com proteção anti-duplicidade.
 
 ## Desenvolvimento local
 

@@ -82,7 +82,7 @@ function buildReminderContent({ club, cycle, recipientName, type, contributorsSu
       '',
       encouragement,
       '',
-      `Nossa reunião está marcada para ${meetingDateBr}${cycle.meetingTime ? ` às ${cycle.meetingTime}` : ''}.`,
+      `Dia provável da reunião: ${meetingDateBr}.`,
       `Acesse o clube: ${appUrl}`,
     ].join('\n');
 
@@ -94,7 +94,7 @@ function buildReminderContent({ club, cycle, recipientName, type, contributorsSu
       body: intro,
       contributorsSummary,
       encouragement,
-      meetingLine: `Reunião de debate: ${meetingDateBr}${cycle.meetingTime ? ` às ${cycle.meetingTime}` : ''}${cycle.meetingLocation ? ` • ${cycle.meetingLocation}` : ''}`,
+      meetingLine: `Dia provável da reunião: ${meetingDateBr}`,
       ctaLabel: 'Registrar minhas impressões',
       appUrl,
     });
@@ -102,7 +102,7 @@ function buildReminderContent({ club, cycle, recipientName, type, contributorsSu
   }
 
   const subject = `[${club.name}] Reta final! Falta pouco para o debate de ${cycle.bookTitle}`;
-  const intro = `Oi, ${firstName}! Nossa reunião para debater ${bookLabel} está chegando (${meetingDateBr}${cycle.meetingTime ? ` às ${cycle.meetingTime}` : ''}) e ainda falta a sua avaliação final.`;
+  const intro = `Oi, ${firstName}! O dia provável da nossa reunião para debater ${bookLabel} está chegando (${meetingDateBr}) e ainda falta a sua avaliação final.`;
   const encouragement =
     'Deixe sua nota de 1 a 5, uma breve avaliação e pelo menos uma passagem que marcou sua leitura. Assim você desbloqueia na hora o que todos acharam do livro!';
   const text = [
@@ -123,7 +123,7 @@ function buildReminderContent({ club, cycle, recipientName, type, contributorsSu
     body: intro,
     contributorsSummary,
     encouragement,
-    meetingLine: `Reunião de debate: ${meetingDateBr}${cycle.meetingTime ? ` às ${cycle.meetingTime}` : ''}${cycle.meetingLocation ? ` • ${cycle.meetingLocation}` : ''}`,
+    meetingLine: `Dia provável da reunião: ${meetingDateBr}`,
     ctaLabel: 'Enviar minha avaliação agora',
     appUrl,
   });

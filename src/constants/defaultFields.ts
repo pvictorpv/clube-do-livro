@@ -137,30 +137,29 @@ export function formatNameListPt(names: string[]): string {
   return `${clean.slice(0, -1).join(', ')} e ${clean[clean.length - 1]}`;
 }
 
+function nextIsoDateCompact(isoDate: string): string {
+  const ms = Date.parse(`${isoDate}T12:00:00Z`);
+  if (Number.isNaN(ms)) return isoDate.replace(/-/g, '');
+  return new Date(ms + 86400000).toISOString().slice(0, 10).replace(/-/g, '');
+}
+
 export function getGoogleCalendarUrl(cycle: ReadingCycle, clubName: string): string {
-  const dateCompact = (cycle.meetingDate || '').replace(/-/g, '');
-  const [hh, mm] = (cycle.meetingTime || '20:00').split(':');
-  const startTime = `${dateCompact}T${(hh || '20').padStart(2, '0')}${(mm || '00').padStart(2, '0')}00`;
-  const endHour = String((Number(hh || 20) + 1) % 24).padStart(2, '0');
-  const endTime = `${dateCompact}T${endHour}${(mm || '00').padStart(2, '0')}00`;
+  const startCompact = (cycle.meetingDate || '').replace(/-/g, '');
+  const endCompact = nextIsoDateCompact(cycle.meetingDate || '');
   const title = `Debate ${clubName}: ${cycle.bookTitle}`;
-  const details = `Reunião mensal do clube ${clubName} para debater "${cycle.bookTitle}" (${cycle.bookAuthor}), escolhido por ${cycle.chooserName}.${cycle.meetingNotes ? `\n\nNotas: ${cycle.meetingNotes}` : ''}`;
+  const details = `Dia provável da reunião do clube ${clubName} para debater "${cycle.bookTitle}" (${cycle.bookAuthor}), escolhido por ${cycle.chooserName}.`;
   const params = new URLSearchParams({
     action: 'TEMPLATE',
     text: title,
-    dates: `${startTime}/${endTime}`,
+    dates: `${startCompact}/${endCompact}`,
     details,
-    location: cycle.meetingLocation || '',
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
 export function downloadCycleIcs(cycle: ReadingCycle, clubName: string): void {
-  const dateCompact = (cycle.meetingDate || '').replace(/-/g, '');
-  const [hh, mm] = (cycle.meetingTime || '20:00').split(':');
-  const start = `${dateCompact}T${(hh || '20').padStart(2, '0')}${(mm || '00').padStart(2, '0')}00`;
-  const endHour = String((Number(hh || 20) + 1) % 24).padStart(2, '0');
-  const end = `${dateCompact}T${endHour}${(mm || '00').padStart(2, '0')}00`;
+  const startCompact = (cycle.meetingDate || '').replace(/-/g, '');
+  const endCompact = nextIsoDateCompact(cycle.meetingDate || '');
   const safe = (v: string) => (v || '').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
   const ics = [
     'BEGIN:VCALENDAR',
@@ -168,11 +167,10 @@ export function downloadCycleIcs(cycle: ReadingCycle, clubName: string): void {
     'PRODID:-//Ex Libris//Clube do Livro//PT',
     'BEGIN:VEVENT',
     `UID:${cycle.id}@exlibris`,
-    `DTSTART:${start}`,
-    `DTEND:${end}`,
+    `DTSTART;VALUE=DATE:${startCompact}`,
+    `DTEND;VALUE=DATE:${endCompact}`,
     `SUMMARY:${safe(`Debate ${clubName}: ${cycle.bookTitle}`)}`,
-    `DESCRIPTION:${safe(`Debate do livro "${cycle.bookTitle}" (${cycle.bookAuthor}), escolhido por ${cycle.chooserName}.`)}`,
-    `LOCATION:${safe(cycle.meetingLocation || '')}`,
+    `DESCRIPTION:${safe(`Dia provável da reunião do clube ${clubName} para debater "${cycle.bookTitle}" (${cycle.bookAuthor}), escolhido por ${cycle.chooserName}.`)}`,
     'END:VEVENT',
     'END:VCALENDAR',
   ].join('\r\n');
@@ -186,14 +184,4 @@ export function downloadCycleIcs(cycle: ReadingCycle, clubName: string): void {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-}
-
-export function getWhatsAppLink(phone: string | undefined, message: string): string {
-  const digits = (phone || '').replace(/\D/g, '');
-  const encoded = encodeURIComponent(message);
-  if (digits.length >= 10) {
-    const normalized = digits.startsWith('55') ? digits : `55${digits}`;
-    return `https://wa.me/${normalized}?text=${encoded}`;
-  }
-  return `https://wa.me/?text=${encoded}`;
 }

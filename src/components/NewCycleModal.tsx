@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Calendar, Search, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Calendar, Check, Edit3, Search, X } from 'lucide-react';
 import { computeMidpointDate, formatMonthLabel } from '../constants/defaultFields';
 import { searchBooks } from '../services/firestoreService';
 import type { BookSearchResult, Club, ClubMember, ReadingCycle } from '../types';
@@ -47,36 +47,47 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
   );
   const [startDate, setStartDate] = useState(editingCycle?.startDate || defaultStart);
   const [meetingDate, setMeetingDate] = useState(editingCycle?.meetingDate || defaultMeeting);
-  const [midPeriodDate, setMidPeriodDate] = useState(
-    editingCycle?.midPeriodDate || computeMidpointDate(defaultStart, defaultMeeting)
-  );
-  const [meetingTime, setMeetingTime] = useState(editingCycle?.meetingTime || '20:00');
-  const [meetingLocation, setMeetingLocation] = useState(editingCycle?.meetingLocation || '');
-  const [meetingNotes, setMeetingNotes] = useState(editingCycle?.meetingNotes || '');
   const [status, setStatus] = useState<ReadingCycle['status']>(editingCycle?.status || 'active');
 
   const [queryText, setQueryText] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<BookSearchResult[]>([]);
+  const [showManualEdit, setShowManualEdit] = useState(Boolean(editingCycle));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSearch() {
-    if (queryText.trim().length < 2) return;
+  const hasSelectedBook = Boolean(bookTitle.trim() && bookAuthor.trim());
+
+  async function runBookSearch(term: string) {
+    const clean = term.trim();
+    if (clean.length < 2) {
+      setResults([]);
+      return;
+    }
     setSearching(true);
     setError(null);
     try {
-      const books = await searchBooks(queryText.trim());
+      const books = await searchBooks(clean);
       setResults(books);
-      if (books.length === 0) {
-        setError('Nenhum livro encontrado na busca automática. Você pode preencher manualmente abaixo.');
-      }
     } catch {
-      setError('Falha ao buscar livros. Preencha os dados manualmente.');
+      setResults([]);
     } finally {
       setSearching(false);
     }
   }
+
+  // Live automatic debounced search as user types
+  useEffect(() => {
+    const clean = queryText.trim();
+    if (clean.length < 3) {
+      if (clean.length === 0) setResults([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      runBookSearch(clean);
+    }, 380);
+    return () => clearTimeout(timer);
+  }, [queryText]);
 
   function applyBookResult(book: BookSearchResult) {
     setBookTitle(book.title);
@@ -86,27 +97,24 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
     setBookPages(book.pages ? String(book.pages) : '');
     setBookPublishedYear(book.publishedYear || '');
     setResults([]);
-  }
-
-  function handleDateChange(nextStart: string, nextMeeting: string) {
-    setStartDate(nextStart);
-    setMeetingDate(nextMeeting);
-    if (nextStart && nextMeeting) {
-      setMidPeriodDate(computeMidpointDate(nextStart, nextMeeting));
-    }
+    setQueryText('');
+    setShowManualEdit(false);
+    setError(null);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!bookTitle.trim() || !bookAuthor.trim()) {
-      setError('Informe o título e o autor do livro.');
+      setError('Busque e selecione um livro acima (ou clique em "Preencher manualmente").');
       return;
     }
     if (!meetingDate) {
-      setError('Informe a data da reunião de debate.');
+      setError('Informe o dia provável da reunião.');
       return;
     }
     const chosenMember = members.find((m) => m.id === chooserId);
+    const computedMidDate = computeMidpointDate(startDate, meetingDate);
+
     setSaving(true);
     setError(null);
     try {
@@ -124,11 +132,8 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           ...(bookPages && Number(bookPages) > 0 ? { bookPages: Number(bookPages) } : {}),
           bookPublishedYear: bookPublishedYear.trim(),
           startDate,
-          midPeriodDate: midPeriodDate || computeMidpointDate(startDate, meetingDate),
+          midPeriodDate: computedMidDate,
           meetingDate,
-          meetingTime: meetingTime.trim(),
-          meetingLocation: meetingLocation.trim(),
-          meetingNotes: meetingNotes.trim(),
           status,
           createdBy: editingCycle?.createdBy || currentUserId,
         },
@@ -144,11 +149,11 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Cadastrar livro do mês">
-      <div className="modal-panel" style={{ maxWidth: 680 }}>
+      <div className="modal-panel" style={{ maxWidth: 660 }}>
         <div className="modal-header">
           <div>
-            <span className="eyebrow">Novo Ciclo Mensal</span>
-            <h2>{editingCycle ? 'Editar livro e reunião' : 'Escolher livro do mês'}</h2>
+            <span className="eyebrow">Ciclo Mensal</span>
+            <h2>{editingCycle ? 'Editar livro do mês' : 'Escolher livro do mês'}</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <X size={16} />
@@ -158,9 +163,10 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
         <form className="form-stack" onSubmit={handleSubmit}>
           {error && <div className="alert alert-error">{error}</div>}
 
+          {/* Automatic Book Search */}
           <div className="card-subtle">
             <label className="field-label" htmlFor="book-search-input" style={{ marginBottom: 6 }}>
-              <Search size={14} /> Buscar capa, autor e sinopse automaticamente
+              <Search size={14} /> Buscar livro (preenchimento automático)
             </label>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -172,7 +178,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleSearch();
+                    runBookSearch(queryText);
                   }
                 }}
               />
@@ -180,12 +186,15 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 type="button"
                 id="book-search-btn"
                 className="btn btn-secondary"
-                onClick={handleSearch}
+                onClick={() => runBookSearch(queryText)}
                 disabled={searching}
               >
                 {searching ? 'Buscando...' : 'Buscar'}
               </button>
             </div>
+            <p className="field-helper" style={{ marginTop: 6 }}>
+              Capa, autor, páginas, ano e sinopse são preenchidos automaticamente ao escolher um resultado.
+            </p>
 
             {results.length > 0 && (
               <div className="search-results-list">
@@ -215,6 +224,178 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
             )}
           </div>
 
+          {/* Auto-filled Book Preview Card */}
+          {hasSelectedBook && (
+            <div
+              className="card"
+              style={{
+                padding: 16,
+                display: 'flex',
+                gap: 14,
+                alignItems: 'flex-start',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', minWidth: 0 }}>
+                {bookCoverUrl ? (
+                  <img
+                    src={bookCoverUrl}
+                    alt={`Capa de ${bookTitle}`}
+                    className="search-thumb"
+                    style={{ width: 52, height: 76 }}
+                  />
+                ) : null}
+                <div style={{ minWidth: 0 }}>
+                  <span className="badge badge-success" style={{ marginBottom: 6 }}>
+                    <Check size={11} /> Livro selecionado
+                  </span>
+                  <strong className="serif" style={{ display: 'block', fontSize: '1.1rem' }}>
+                    {bookTitle}
+                  </strong>
+                  <span className="muted" style={{ fontSize: '0.84rem', display: 'block' }}>
+                    {bookAuthor}
+                    {bookPublishedYear ? ` • ${bookPublishedYear}` : ''}
+                    {bookPages ? ` • ${bookPages} páginas` : ''}
+                  </span>
+                  {bookSynopsis && (
+                    <p
+                      className="muted"
+                      style={{
+                        fontSize: '0.8rem',
+                        margin: '6px 0 0',
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {bookSynopsis}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowManualEdit((v) => !v)}
+                style={{ flexShrink: 0 }}
+              >
+                <Edit3 size={14} />
+                <span>{showManualEdit ? 'Ocultar edição' : 'Editar manualmente'}</span>
+              </button>
+            </div>
+          )}
+
+          {!hasSelectedBook && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setShowManualEdit((v) => !v)}
+              >
+                <Edit3 size={14} />
+                <span>{showManualEdit ? 'Ocultar campos manuais' : 'Não encontrou? Preencher manualmente'}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Optional Manual Override Fields */}
+          {showManualEdit && (
+            <div className="card-subtle form-stack" style={{ gap: 12 }}>
+              <strong style={{ fontSize: '0.86rem' }}>Alteração manual dos dados do livro</strong>
+              <div className="form-grid-2">
+                <div className="field-group">
+                  <label className="field-label" htmlFor="cycle-title">
+                    Título do livro <span className="field-required">*</span>
+                  </label>
+                  <input
+                    id="cycle-title"
+                    className="input"
+                    value={bookTitle}
+                    onChange={(e) => setBookTitle(e.target.value)}
+                    maxLength={160}
+                    required
+                  />
+                </div>
+
+                <div className="field-group">
+                  <label className="field-label" htmlFor="cycle-author">
+                    Autor(a) <span className="field-required">*</span>
+                  </label>
+                  <input
+                    id="cycle-author"
+                    className="input"
+                    value={bookAuthor}
+                    onChange={(e) => setBookAuthor(e.target.value)}
+                    maxLength={120}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="form-grid-2">
+                <div className="field-group">
+                  <label className="field-label" htmlFor="cycle-cover">
+                    URL da capa (opcional)
+                  </label>
+                  <input
+                    id="cycle-cover"
+                    className="input"
+                    placeholder="https://..."
+                    value={bookCoverUrl}
+                    onChange={(e) => setBookCoverUrl(e.target.value)}
+                    maxLength={600}
+                  />
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="cycle-pages">
+                      Páginas
+                    </label>
+                    <input
+                      id="cycle-pages"
+                      type="number"
+                      min={1}
+                      max={5000}
+                      className="input"
+                      value={bookPages}
+                      onChange={(e) => setBookPages(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="cycle-year">
+                      Ano
+                    </label>
+                    <input
+                      id="cycle-year"
+                      className="input"
+                      value={bookPublishedYear}
+                      onChange={(e) => setBookPublishedYear(e.target.value)}
+                      maxLength={10}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="cycle-synopsis">
+                  Sinopse (opcional)
+                </label>
+                <textarea
+                  id="cycle-synopsis"
+                  className="textarea"
+                  value={bookSynopsis}
+                  onChange={(e) => setBookSynopsis(e.target.value)}
+                  maxLength={1800}
+                  rows={3}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Month, Chooser & Probable Meeting Day */}
           <div className="form-grid-2">
             <div className="field-group">
               <label className="field-label" htmlFor="cycle-month">
@@ -250,98 +431,9 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
             </div>
           </div>
 
-          <div className="form-grid-2">
-            <div className="field-group">
-              <label className="field-label" htmlFor="cycle-title">
-                Título do livro <span className="field-required">*</span>
-              </label>
-              <input
-                id="cycle-title"
-                className="input"
-                value={bookTitle}
-                onChange={(e) => setBookTitle(e.target.value)}
-                maxLength={160}
-                required
-              />
-            </div>
-
-            <div className="field-group">
-              <label className="field-label" htmlFor="cycle-author">
-                Autor(a) <span className="field-required">*</span>
-              </label>
-              <input
-                id="cycle-author"
-                className="input"
-                value={bookAuthor}
-                onChange={(e) => setBookAuthor(e.target.value)}
-                maxLength={120}
-                required
-              />
-            </div>
-          </div>
-
-          <div className="form-grid-2">
-            <div className="field-group">
-              <label className="field-label" htmlFor="cycle-cover">
-                URL da capa (opcional)
-              </label>
-              <input
-                id="cycle-cover"
-                className="input"
-                placeholder="https://..."
-                value={bookCoverUrl}
-                onChange={(e) => setBookCoverUrl(e.target.value)}
-                maxLength={600}
-              />
-            </div>
-
-            <div className="form-grid-2">
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-pages">
-                  Páginas
-                </label>
-                <input
-                  id="cycle-pages"
-                  type="number"
-                  min={1}
-                  max={5000}
-                  className="input"
-                  value={bookPages}
-                  onChange={(e) => setBookPages(e.target.value)}
-                />
-              </div>
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-year">
-                  Ano
-                </label>
-                <input
-                  id="cycle-year"
-                  className="input"
-                  value={bookPublishedYear}
-                  onChange={(e) => setBookPublishedYear(e.target.value)}
-                  maxLength={10}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="field-group">
-            <label className="field-label" htmlFor="cycle-synopsis">
-              Sinopse (opcional)
-            </label>
-            <textarea
-              id="cycle-synopsis"
-              className="textarea"
-              value={bookSynopsis}
-              onChange={(e) => setBookSynopsis(e.target.value)}
-              maxLength={1800}
-              rows={3}
-            />
-          </div>
-
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
             <span className="eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Calendar size={13} /> Cronograma e Reunião de Debate
+              <Calendar size={13} /> Datas do Ciclo
             </span>
 
             <div className="form-grid-2" style={{ marginTop: 10 }}>
@@ -354,71 +446,28 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                   type="date"
                   className="input"
                   value={startDate}
-                  onChange={(e) => handleDateChange(e.target.value, meetingDate)}
+                  onChange={(e) => setStartDate(e.target.value)}
                   required
                 />
               </div>
 
               <div className="field-group">
                 <label className="field-label" htmlFor="cycle-meeting">
-                  Dia da reunião <span className="field-required">*</span>
+                  Dia provável da reunião <span className="field-required">*</span>
                 </label>
                 <input
                   id="cycle-meeting"
                   type="date"
                   className="input"
                   value={meetingDate}
-                  onChange={(e) => handleDateChange(startDate, e.target.value)}
+                  onChange={(e) => setMeetingDate(e.target.value)}
                   required
                 />
               </div>
             </div>
 
-            <div className="form-grid-2" style={{ marginTop: 12 }}>
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-mid">
-                  Metade do período (1.º lembrete)
-                </label>
-                <input
-                  id="cycle-mid"
-                  type="date"
-                  className="input"
-                  value={midPeriodDate}
-                  onChange={(e) => setMidPeriodDate(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-time">
-                  Horário da reunião
-                </label>
-                <input
-                  id="cycle-time"
-                  type="time"
-                  className="input"
-                  value={meetingTime}
-                  onChange={(e) => setMeetingTime(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="form-grid-2" style={{ marginTop: 12 }}>
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-location">
-                  Local ou link da videochamada
-                </label>
-                <input
-                  id="cycle-location"
-                  className="input"
-                  placeholder="Ex.: Casa da Vó ou https://meet.google.com/..."
-                  value={meetingLocation}
-                  onChange={(e) => setMeetingLocation(e.target.value)}
-                  maxLength={240}
-                />
-              </div>
-
-              <div className="field-group">
+            {editingCycle && (
+              <div className="field-group" style={{ marginTop: 12 }}>
                 <label className="field-label" htmlFor="cycle-status">
                   Situação do ciclo
                 </label>
@@ -433,21 +482,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                   <option value="completed">Ciclo encerrado (Arquivo)</option>
                 </select>
               </div>
-            </div>
-
-            <div className="field-group" style={{ marginTop: 12 }}>
-              <label className="field-label" htmlFor="cycle-notes">
-                Observações do encontro (opcional)
-              </label>
-              <input
-                id="cycle-notes"
-                className="input"
-                placeholder="Ex.: Cada um leva um doce; debate até o capítulo final."
-                value={meetingNotes}
-                onChange={(e) => setMeetingNotes(e.target.value)}
-                maxLength={400}
-              />
-            </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>
