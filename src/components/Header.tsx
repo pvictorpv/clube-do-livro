@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Moon, Plus, Sun, User as UserIcon } from 'lucide-react';
+import { BookOpen, Moon, Plus, Sun } from 'lucide-react';
 import type { Club, UserProfile } from '../types';
 
 interface HeaderProps {
@@ -29,8 +29,12 @@ export const Header: React.FC<HeaderProps> = ({
   userProfile,
   isSignedIn,
 }) => {
+  const firstName = userProfile?.displayName?.trim().split(' ')[0] || 'Perfil';
+  const initial = firstName.slice(0, 1).toUpperCase();
+
   return (
     <header className="topbar">
+      <div className="topbar-ribbon" aria-hidden="true" />
       <div className="container topbar-inner">
         <div className="brand-group">
           <button
@@ -41,28 +45,34 @@ export const Header: React.FC<HeaderProps> = ({
             aria-label="Ir para o início do Livro Sem Filtro"
           >
             <span className="brand-emblem" aria-hidden="true">
-              <BookOpen size={16} strokeWidth={1.8} />
+              <span className="brand-bookmark" />
+              <BookOpen size={19} strokeWidth={1.85} />
             </span>
-            <span>
-              <span className="brand-title">Livro Sem Filtro</span>
-              <span className="brand-sub">Clube do Livro</span>
+            <span className="brand-wordmark">
+              <span className="brand-title">
+                Livro <em className="brand-title-italic">Sem Filtro</em>
+              </span>
+              <span className="brand-sub">clube de leitura</span>
             </span>
           </button>
 
           {isSignedIn && clubs.length > 0 && (
-            <select
-              id="club-switcher"
-              className="club-select"
-              aria-label="Selecionar clube do livro"
-              value={activeClubId || ''}
-              onChange={(e) => onSelectClub(e.target.value)}
-            >
-              {clubs.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <div className="club-switcher-wrap">
+              <span className="club-switcher-dot" aria-hidden="true" />
+              <select
+                id="club-switcher"
+                className="club-select"
+                aria-label="Escolher clube"
+                value={activeClubId || ''}
+                onChange={(e) => onSelectClub(e.target.value)}
+              >
+                {clubs.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </div>
 
@@ -71,7 +81,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               id="new-club-header-btn"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary btn-sm topbar-pill"
               onClick={onOpenNewClub}
             >
               <Plus size={14} />
@@ -82,9 +92,9 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             id="theme-toggle-btn"
-            className="icon-btn"
+            className="icon-btn topbar-icon-btn"
             onClick={onToggleTheme}
-            title={theme === 'dark' ? 'Alternar para modo claro' : 'Alternar para modo escuro'}
+            title={theme === 'dark' ? 'Modo claro' : 'Modo escuro'}
             aria-label={theme === 'dark' ? 'Alternar para modo claro' : 'Alternar para modo escuro'}
           >
             {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
@@ -94,17 +104,20 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               id="profile-menu-btn"
-              className="btn btn-ghost btn-sm"
+              className="profile-chip"
               onClick={onOpenProfile}
+              aria-label="Abrir seu perfil"
             >
-              <UserIcon size={15} />
-              <span>{userProfile?.displayName?.split(' ')[0] || 'Perfil'}</span>
+              <span className="profile-chip-avatar" aria-hidden="true">
+                {initial}
+              </span>
+              <span className="profile-chip-name">{firstName}</span>
             </button>
           ) : (
             <button
               type="button"
               id="header-signin-btn"
-              className="btn btn-primary btn-sm"
+              className="btn btn-primary btn-sm topbar-cta"
               onClick={onSignIn}
             >
               Entrar com Google

@@ -163,12 +163,11 @@ export const MembersView: React.FC<MembersViewProps> = ({
     <div>
       <div className="catalog-header">
         <div>
-          <span className="eyebrow">Diretório do Clube</span>
-          <h1 className="page-title">Membros ({members.length})</h1>
+          <h1 className="page-title">Quem faz parte ({members.length})</h1>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={copyInviteCode}>
           <Copy size={14} />
-          <span className="mono">{copied ? 'Código copiado!' : `Código: ${club.inviteCode}`}</span>
+          <span className="mono">{copied ? 'Copiado!' : `Código: ${club.inviteCode}`}</span>
         </button>
       </div>
 
@@ -188,9 +187,9 @@ export const MembersView: React.FC<MembersViewProps> = ({
             <div style={{ position: 'relative', maxWidth: 360 }}>
               <input
                 id="members-search-input"
-                aria-label="Consultar membro por nome ou e-mail"
+                aria-label="Procurar membro por nome ou e-mail"
                 className="input"
-                placeholder="Consultar membro por nome..."
+                placeholder="Procurar alguém..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 style={{ paddingLeft: 36 }}
@@ -213,7 +212,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
           {sortedMembers.length === 0 ? (
             <div className="card-subtle" style={{ textAlign: 'center', padding: 24 }}>
               <p className="muted" style={{ margin: 0 }}>
-                Nenhum membro encontrado para “{searchTerm}”.
+                Ninguém encontrado com “{searchTerm}”.
               </p>
             </div>
           ) : (
@@ -234,7 +233,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                           {isSelf && <span className="badge badge-accent">Você</span>}
                           {isOwner ? (
                             <span className="badge badge-gold">
-                              <Crown size={11} /> Criador & Admin
+                              <Crown size={11} /> Criador
                             </span>
                           ) : member.role === 'admin' ? (
                             <span className="badge badge-gold">
@@ -244,7 +243,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                             <span className="badge">Membro</span>
                           )}
                           {member.status === 'invited' && (
-                            <span className="badge">Aguardando 1.º acesso</span>
+                            <span className="badge">Convidado</span>
                           )}
                         </div>
                         {member.email && (
@@ -265,7 +264,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                           onClick={() => handleRoleChange(member)}
                         >
                           <Shield size={14} />
-                          <span>{member.role === 'admin' ? 'Remover admin' : 'Tornar admin'}</span>
+                          <span>{member.role === 'admin' ? 'Tirar admin' : 'Fazer admin'}</span>
                         </button>
                       )}
                       {canDeleteThisMember && (
@@ -292,14 +291,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
         {isAdmin && (
           <section className="card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <UserPlus size={18} color="var(--accent)" />
-              <h2 style={{ fontSize: '1.3rem' }}>Convidar novo membro</h2>
+              <h2 style={{ fontSize: '1.3rem' }}>Chamar alguém</h2>
             </div>
             <p className="muted" style={{ fontSize: '0.86rem', margin: '0 0 18px' }}>
-              Todos os convidados entram sempre como <strong>membros</strong>. Após o acesso, apenas
-              administradores podem promovê-los a admin nesta página. Compartilhe o código{' '}
-              <strong className="mono">{club.inviteCode}</strong> para entrar.
+              Quem chega entra como membro. Depois mande o código{' '}
+              <strong className="mono">{club.inviteCode}</strong> pra pessoa acessar.
             </p>
 
             <form className="form-stack" onSubmit={handleInvite} noValidate>
@@ -320,7 +318,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 </div>
                 <div className="field-group">
                   <label className="field-label" htmlFor="invite-email">
-                    E-mail para lembretes <span className="field-required">*</span>
+                    E-mail <span className="field-required">*</span>
                   </label>
                   <input
                     id="invite-email"
@@ -343,7 +341,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   disabled={inviting}
                 >
                   <UserPlus size={15} />
-                  <span>{inviting ? 'Adicionando...' : 'Adicionar como membro'}</span>
+                  <span>{inviting ? 'Adicionando...' : 'Adicionar membro'}</span>
                 </button>
               </div>
             </form>
@@ -364,10 +362,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
           <div className="modal-panel" style={{ maxWidth: 480 }}>
             <div className="modal-header">
               <div>
-                <span className="eyebrow" style={{ color: 'var(--danger)' }}>
-                  Confirmar Exclusão
-                </span>
-                <h2>{isSelfDelete ? 'Sair e excluir-se do clube?' : 'Excluir membro do clube?'}</h2>
+                <h2>{isSelfDelete ? 'Sair do clube?' : 'Remover do clube?'}</h2>
               </div>
               <button
                 type="button"
@@ -391,15 +386,13 @@ export const MembersView: React.FC<MembersViewProps> = ({
                 <div>
                   {isSelfDelete ? (
                     <>
-                      Você tem certeza que deseja sair do clube <strong>{club.name}</strong>? Você
-                      perderá acesso às leituras e sairá da fila do rodízio (poderá voltar depois
-                      com o código de convite).
+                      Quer mesmo sair de <strong>{club.name}</strong>? Se mudar de ideia, é só
+                      entrar de novo com o código.
                     </>
                   ) : (
                     <>
-                      Você tem certeza que deseja remover <strong>{memberToDelete.name}</strong> do
-                      clube <strong>{club.name}</strong>? Essa pessoa será retirada da lista de
-                      membros e da fila do rodízio.
+                      Quer mesmo remover <strong>{memberToDelete.name}</strong> de{' '}
+                      <strong>{club.name}</strong>?
                     </>
                   )}
                 </div>
@@ -407,7 +400,7 @@ export const MembersView: React.FC<MembersViewProps> = ({
 
               <div className="field-group">
                 <label className="field-label" htmlFor="confirm-member-delete-input">
-                  Digite o nome ({memberToDelete.name}) para confirmar
+                  Digite “{memberToDelete.name}” pra confirmar
                 </label>
                 <input
                   id="confirm-member-delete-input"
@@ -418,10 +411,6 @@ export const MembersView: React.FC<MembersViewProps> = ({
                   autoComplete="off"
                   required
                 />
-                <p className="field-helper">
-                  A exclusão só é liberada quando o nome digitado corresponde a{' '}
-                  <strong>{memberToDelete.name}</strong>.
-                </p>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>

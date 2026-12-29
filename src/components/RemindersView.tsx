@@ -97,8 +97,8 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
     <div>
       <div className="catalog-header">
         <div>
-          <span className="eyebrow">Lembretes por E-mail • {cycle.monthLabel}</span>
-          <h1 className="page-title">Incentivo à participação</h1>
+          <span className="eyebrow">{cycle.monthLabel}</span>
+          <h1 className="page-title">Lembretes por e-mail</h1>
         </div>
         <button
           type="button"
@@ -107,7 +107,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
           disabled={loading}
         >
           <RefreshCw size={14} />
-          <span>Atualizar pendentes</span>
+          <span>Atualizar</span>
         </button>
       </div>
 
@@ -115,12 +115,12 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
         <div className="alert alert-info" role="status" style={{ marginBottom: 20 }}>
           <Mail size={16} style={{ flexShrink: 0, marginTop: 2 }} />
           <div>
-            <strong>Canal de envio ativo:</strong>{' '}
+            <strong>Envio:</strong>{' '}
             {data.providerMode === 'smtp'
-              ? 'SMTP (Gmail / Servidor configurado) — envios reais ativos.'
+              ? 'SMTP ativo — enviando e-mails reais.'
               : data.providerMode === 'brevo'
-                ? 'Brevo API — envios reais ativos.'
-                : 'Modo Prévia / Simulação — para disparar e-mails reais gratuitamente, configure SMTP_HOST / SMTP_USER / SMTP_PASS (Gmail Senha de App) ou BREVO_API_KEY no serviço.'}
+                ? 'Brevo ativo — enviando e-mails reais.'
+                : 'Modo teste — configure Gmail SMTP ou Brevo nas variáveis de ambiente pra disparar de verdade.'}
           </div>
         </div>
       )}
@@ -136,7 +136,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
       )}
 
       {loading && !data ? (
-        <div className="card">Carregando lista de pendentes e prévia dos e-mails...</div>
+        <div className="card">Carregando...</div>
       ) : data ? (
         <div className="form-stack" style={{ gap: 22 }}>
           <section className="card">
@@ -152,12 +152,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
             >
               <div>
                 <span className="eyebrow">
-                  Dia provável da reunião: {formatDateBr(data.deadline.meetingDate)}
+                  Encontro previsto: {formatDateBr(data.deadline.meetingDate)}
                 </span>
-                <h2 style={{ fontSize: '1.35rem' }}>Lembrete perto do fim do prazo</h2>
+                <h2 style={{ fontSize: '1.35rem' }}>Toque antes do encontro</h2>
                 <p className="muted" style={{ margin: '4px 0 0', fontSize: '0.86rem' }}>
-                  Enviado {data.deadline.daysBefore} dia(s) antes do dia provável da reunião apenas
-                  para quem ainda não enviou a avaliação do livro.
+                  Vai {data.deadline.daysBefore} dia(s) antes, só pra quem ainda não mandou opinião.
                 </p>
               </div>
               <button
@@ -172,25 +171,25 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
                   {sending
                     ? 'Enviando...'
                     : unsentWithEmail.length > 0
-                      ? `Enviar para ${unsentWithEmail.length} pendente(s)`
-                      : 'Nenhum pendente novo'}
+                      ? `Avisar ${unsentWithEmail.length} pessoa(s)`
+                      : 'Todo mundo avisado'}
                 </span>
               </button>
             </div>
 
             <div className="alert alert-info" style={{ marginBottom: 14 }}>
               <div>
-                <strong>Resumo inserido no e-mail:</strong> {data.deadline.contributorsSummary}
+                <strong>No e-mail vai:</strong> {data.deadline.contributorsSummary}
               </div>
             </div>
 
             <div style={{ marginBottom: 16 }}>
               <span className="eyebrow" style={{ marginBottom: 6 }}>
-                Membros pendentes ({data.deadline.pending.length})
+                Quem ainda falta ({data.deadline.pending.length})
               </span>
               {data.deadline.pending.length === 0 ? (
                 <p className="muted" style={{ fontSize: '0.86rem', margin: 0 }}>
-                  Todos os membros já enviaram sua avaliação neste ciclo!
+                  Todo mundo já mandou opinião este mês!
                 </p>
               ) : (
                 <div className="ledger-list">
@@ -201,7 +200,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
                         <div>
                           <strong style={{ fontSize: '0.9rem' }}>{p.name}</strong>
                           <div className="muted" style={{ fontSize: '0.8rem' }}>
-                            {p.email || 'Sem e-mail cadastrado'}
+                            {p.email || 'Sem e-mail'}
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -209,11 +208,11 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
                             <span className="badge">Sem e-mail</span>
                           ) : p.alreadyNotified ? (
                             <span className="badge badge-success">
-                              <CheckCircle2 size={12} /> Já notificado
+                              <CheckCircle2 size={12} /> Avisado
                             </span>
                           ) : (
                             <span className="badge badge-warning">
-                              <Clock size={12} /> Aguardando envio
+                              <Clock size={12} /> Pendente
                             </span>
                           )}
                         </div>
@@ -226,7 +225,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({ club, cycle }) => 
 
             <div>
               <span className="eyebrow" style={{ marginBottom: 6 }}>
-                Prévia da mensagem por e-mail
+                Como chega o e-mail
               </span>
               <div className="email-preview-box">
                 <strong>Assunto:</strong> {data.deadline.preview.subject}

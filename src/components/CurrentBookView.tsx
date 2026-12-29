@@ -142,16 +142,15 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
   if (!cycle) {
     return (
-      <div className="card" style={{ textAlign: 'center', padding: '48px 24px' }}>
+      <div className="card" style={{ textAlign: 'center', padding: '44px 24px' }}>
         <div className="spoiler-seal-icon" style={{ margin: '0 auto 14px' }}>
           <BookOpen size={20} />
         </div>
-        <span className="eyebrow">Prateleira Pronta</span>
-        <h2 style={{ fontSize: '1.65rem', marginBottom: 8 }}>Nenhum livro ativo neste mês ainda</h2>
-        <p className="muted" style={{ maxWidth: '48ch', margin: '0 auto 22px' }}>
+        <h2 style={{ fontSize: '1.55rem', marginBottom: 8 }}>Nenhum livro escolhido ainda</h2>
+        <p className="muted" style={{ maxWidth: '42ch', margin: '0 auto 20px' }}>
           {isAdmin
-            ? 'Escolha o livro da leitura mensal e informe o dia provável da reunião para liberar o caderno de avaliações do clube.'
-            : 'Aguardando um administrador cadastrar o livro do mês e o dia provável da reunião.'}
+            ? 'Escolha o livro do mês pra começar a leitura.'
+            : 'Logo alguém do clube escolhe a leitura deste mês.'}
         </p>
         {isAdmin && (
           <button
@@ -161,7 +160,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
             onClick={onOpenNewCycle}
           >
             <Plus size={16} />
-            <span>Cadastrar livro do mês</span>
+            <span>Escolher livro do mês</span>
           </button>
         )}
       </div>
@@ -405,8 +404,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       {isAdmin && cycle.status === 'active' && isBeforeMeeting && !allMembersFinished && (
         <div className="alert alert-info" role="status" style={{ marginBottom: 18 }}>
           <span>
-            O encerramento antecipado só é liberado quando todos os membros ativos finalizarem a
-            leitura e enviarem nota e avaliação. Ainda faltam:{' '}
+            Dá pra encerrar antes do encontro quando todo mundo avaliar. Falta:{' '}
             <strong>{formatNameListPt(pendingReaders.map((m) => m.name))}</strong>.
           </span>
         </div>
@@ -435,7 +433,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 </span>
               )}
               <span className="badge">
-                {finalContributors.length} de {Math.max(activeMembers.length, 1)} avaliaram
+                {finalContributors.length} de {Math.max(activeMembers.length, 1)} opinaram
               </span>
             </div>
 
@@ -455,10 +453,10 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               <div className="meeting-details">
                 <span className="meeting-title">
                   <Calendar size={15} color="var(--accent)" />
-                  Dia provável da reunião: {formatDateBr(cycle.meetingDate)}
+                  Dia provável do encontro: {formatDateBr(cycle.meetingDate)}
                 </span>
                 <span className="meeting-sub">
-                  Período do ciclo: {formatDateBr(monthRange.startDate)} a{' '}
+                  Leitura de {formatDateBr(monthRange.startDate)} a{' '}
                   {formatDateBr(monthRange.endDate)}
                 </span>
               </div>
@@ -491,8 +489,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         {/* Member Submission Form */}
         <section className="card">
           <div style={{ marginBottom: 18 }}>
-            <span className="eyebrow">Sua Ficha de Leitura</span>
-            <h2 style={{ fontSize: '1.45rem' }}>Avaliação do livro</h2>
+            <h2 style={{ fontSize: '1.45rem' }}>Sua opinião</h2>
           </div>
 
           {feedback && (
@@ -564,7 +561,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                       className="textarea"
                       value={String(val || '')}
                       onChange={(e) => setFieldValue(field.key, e.target.value)}
-                      placeholder="Escreva com calma suas percepções sobre a obra..."
+                      placeholder="Pode falar sem filtro: o que curtiu ou não curtiu..."
                     />
                   )}
 
@@ -615,7 +612,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                               aria-label={`Passagem ${idx + 1}`}
                               className="textarea"
                               style={{ minHeight: 74, fontFamily: 'var(--font-serif)', fontSize: '1rem' }}
-                              placeholder="Transcreva a passagem que mais chamou sua atenção..."
+                              placeholder="Aquele trecho que deu vontade de sublinhar..."
                               value={q.text}
                               onChange={(e) =>
                                 updateQuoteRow(field.key, idx, { text: e.target.value })
@@ -635,8 +632,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                               type="button"
                               className="icon-btn"
                               onClick={() => removeQuoteRow(field.key, idx)}
-                              aria-label="Remover passagem"
-                              title="Remover passagem"
+                              aria-label="Remover trecho"
+                              title="Remover trecho"
                             >
                               <Trash2 size={15} />
                             </button>
@@ -650,7 +647,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                           onClick={() => addQuoteRow(field.key)}
                         >
                           <Plus size={14} />
-                          <span>Adicionar outra passagem</span>
+                          <span>Mais um trecho</span>
                         </button>
                       </div>
                     </div>
@@ -669,8 +666,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 {saving
                   ? 'Salvando...'
                   : myEntry?.hasFinalSubmission
-                    ? 'Atualizar minha avaliação'
-                    : 'Publicar avaliação e abrir caderno'}
+                    ? 'Atualizar opinião'
+                    : 'Enviar minha opinião'}
               </button>
             </div>
           </form>
@@ -689,12 +686,11 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
             }}
           >
             <div>
-              <span className="eyebrow">Caderno do Clube</span>
-              <h2 style={{ fontSize: '1.45rem' }}>Avaliações e passagens</h2>
+              <h2 style={{ fontSize: '1.45rem' }}>O que o pessoal achou</h2>
             </div>
             <span className={`badge ${isUnlocked ? 'badge-success' : 'badge-warning'}`}>
               {isUnlocked ? <Unlock size={12} /> : <Lock size={12} />}
-              <span>{isUnlocked ? 'Caderno aberto' : 'Protegido contra spoilers'}</span>
+              <span>{isUnlocked ? 'Aberto' : 'Sem spoiler'}</span>
             </span>
           </div>
 
@@ -703,19 +699,19 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               <div className="spoiler-seal-icon">
                 <Lock size={20} />
               </div>
-              <h3 style={{ fontSize: '1.25rem' }}>
-                Envie sua avaliação para revelar o que o clube achou
+              <h3 style={{ fontSize: '1.2rem' }}>
+                Mande a sua opinião pra liberar a do grupo
               </h3>
-              <p className="muted" style={{ maxWidth: '52ch', margin: 0, fontSize: '0.9rem' }}>
+              <p className="muted" style={{ maxWidth: '46ch', margin: 0, fontSize: '0.88rem' }}>
                 {finalContributors.length > 0
-                  ? `${formatNameListPt(finalContributors.map((e) => e.memberName))} ${finalContributors.length === 1 ? 'já contribuiu' : 'já contribuíram'} com nota e avaliação.`
-                  : 'Ainda ninguém enviou a avaliação deste mês — seja o primeiro a abrir o caderno!'}
+                  ? `${formatNameListPt(finalContributors.map((e) => e.memberName))} já ${finalContributors.length === 1 ? 'opinou' : 'opinaram'}.`
+                  : 'Ninguém mandou ainda — seja a primeira pessoa!'}
               </p>
               {finalContributors.length > 0 && (
                 <div className="contributor-pills">
                   {finalContributors.map((e) => (
                     <span className="badge badge-success" key={e.id}>
-                      <User size={12} /> {e.memberName} já avaliou
+                      <User size={12} /> {e.memberName}
                     </span>
                   ))}
                 </div>
@@ -724,7 +720,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           ) : finalContributors.length === 0 ? (
             <div className="card-subtle" style={{ textAlign: 'center', padding: '26px 20px' }}>
               <p className="muted" style={{ margin: 0 }}>
-                Nenhuma avaliação registrada ainda para este livro.
+                Ainda ninguém comentou sobre este livro.
               </p>
             </div>
           ) : (
@@ -740,7 +736,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                         </strong>
                         <span className="muted" style={{ fontSize: '0.78rem' }}>
                           {entry.finalSubmittedAt
-                            ? `Avaliado em ${formatIsoTimestampBr(entry.finalSubmittedAt)}`
+                            ? formatIsoTimestampBr(entry.finalSubmittedAt)
                             : 'Avaliação'}
                         </span>
                       </div>
@@ -826,8 +822,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           <div className="modal-panel" style={{ maxWidth: 460 }}>
             <div className="modal-header">
               <div>
-                <span className="eyebrow">Encerramento</span>
-                <h2>Encerrar ciclo mensal?</h2>
+                <h2>Encerrar este mês?</h2>
               </div>
               <button
                 type="button"
@@ -845,9 +840,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 </div>
               )}
               <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-                Ao encerrar o ciclo de <strong>“{cycle.bookTitle}”</strong> ({cycle.monthLabel}),
-                o caderno de avaliações ficará aberto para consulta de todos no Acervo. Você poderá
-                reabrir o ciclo depois se precisar.
+                Encerrando <strong>“{cycle.bookTitle}”</strong>, todas as opiniões ficam abertas no
+                Acervo. Se precisar, dá pra reabrir depois.
               </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                 <button
@@ -865,7 +859,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                   onClick={handleConfirmComplete}
                 >
                   <CheckCircle2 size={14} />
-                  <span>{closingCycle ? 'Encerrando...' : 'Confirmar encerramento'}</span>
+                  <span>{closingCycle ? 'Encerrando...' : 'Encerrar'}</span>
                 </button>
               </div>
             </div>
@@ -887,10 +881,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           <div className="modal-panel" style={{ maxWidth: 480 }}>
             <div className="modal-header">
               <div>
-                <span className="eyebrow" style={{ color: 'var(--danger)' }}>
-                  Ação Irreversível
-                </span>
-                <h2>Excluir livro do mês?</h2>
+                <h2>Apagar livro do mês?</h2>
               </div>
               <button
                 type="button"
@@ -912,15 +903,14 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               <div className="alert alert-error">
                 <AlertTriangle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div>
-                  Você tem certeza que deseja excluir <strong>“{cycle.bookTitle}”</strong> (
-                  {cycle.monthLabel})? Todas as avaliações, passagens e registros de lembretes deste
-                  ciclo também serão removidos permanentemente.
+                  Quer mesmo apagar <strong>“{cycle.bookTitle}”</strong> ({cycle.monthLabel})? As
+                  notas e trechos desse mês somem de vez.
                 </div>
               </div>
 
               <div className="field-group">
                 <label className="field-label" htmlFor="delete-confirm-name">
-                  Digite seu nome ({currentMemberName}) para confirmar
+                  Digite seu nome ({currentMemberName}) pra confirmar
                 </label>
                 <input
                   id="delete-confirm-name"
@@ -931,10 +921,6 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                   autoComplete="off"
                   required
                 />
-                <p className="field-helper">
-                  A exclusão só é liberada quando o nome digitado corresponde a{' '}
-                  <strong>{currentMemberName}</strong>.
-                </p>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>

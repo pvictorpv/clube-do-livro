@@ -73,8 +73,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       <div className="modal-panel">
         <div className="modal-header">
           <div>
-            <span className="eyebrow">Perfil do Leitor</span>
-            <h2>Seus dados e lembretes</h2>
+            <h2>Seu perfil</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <X size={16} />
@@ -90,7 +89,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           <div className="field-group">
             <label className="field-label" htmlFor="profile-name">
-              Nome exibido nos clubes
+              Seu nome no clube
             </label>
             <input
               id="profile-name"
@@ -104,7 +103,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           <div className="field-group">
             <label className="field-label" htmlFor="profile-email">
-              <Mail size={14} /> E-mail para receber lembretes
+              <Mail size={14} /> E-mail pros lembretes
             </label>
             <input
               id="profile-email"
@@ -116,8 +115,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               required
             />
             <p className="field-helper">
-              Usado para avisar perto do dia provável da reunião caso você ainda não tenha enviado
-              sua avaliação.
+              Só pra dar um toque perto do encontro se faltar sua opinião.
             </p>
           </div>
 
@@ -127,7 +125,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 Receber lembretes por e-mail
               </strong>
               <span className="muted" style={{ fontSize: '0.8rem' }}>
-                Desative se preferir acompanhar apenas abrindo o aplicativo.
+                Pode desativar quando quiser.
               </span>
             </span>
             <input

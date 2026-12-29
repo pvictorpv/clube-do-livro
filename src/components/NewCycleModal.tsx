@@ -254,8 +254,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
       <div className="modal-panel" style={{ maxWidth: 640 }}>
         <div className="modal-header">
           <div>
-            <span className="eyebrow">Ciclo Mensal</span>
-            <h2>{editingCycle ? 'Editar ciclo do mês' : 'Escolher livro do mês'}</h2>
+            <h2>{editingCycle ? 'Editar livro do mês' : 'Escolher livro do mês'}</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <X size={16} />
@@ -273,13 +272,13 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           {!selectedBook ? (
             <div className="card-subtle">
               <label className="field-label" htmlFor="book-search-input" style={{ marginBottom: 6 }}>
-                <Search size={14} /> Buscar livro
+                <Search size={14} /> Procurar livro
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input
                   id="book-search-input"
                   className="input"
-                  placeholder="Digite o título ou autor em português..."
+                  placeholder="Nome do livro ou autor..."
                   value={queryText}
                   onChange={(e) => setQueryText(e.target.value)}
                   onKeyDown={(e) => {
@@ -300,7 +299,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 </button>
               </div>
               <p className="field-helper" style={{ marginTop: 6 }}>
-                Os dados do livro (título, autor, capa, páginas e sinopse) são preenchidos automaticamente.
+                Capa, autor, páginas e sinopse vêm prontos.
               </p>
 
               {results.length > 0 && (
@@ -332,7 +331,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
 
               {searchedOnce && !searching && results.length === 0 && (
                 <p className="muted" style={{ fontSize: '0.82rem', margin: '10px 0 0' }}>
-                  Nenhum livro encontrado para “{queryText}”. Tente pesquisar pelo título em português ou pelo sobrenome do autor.
+                  Nada encontrado para “{queryText}”. Tente pelo título ou sobrenome do autor.
                 </p>
               )}
             </div>
@@ -360,10 +359,10 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
                     <span className="badge badge-success">
-                      <Check size={11} /> Livro selecionado
+                      <Check size={11} /> Selecionado
                     </span>
                     {loadingPages ? (
-                      <span className="badge">Buscando páginas...</span>
+                      <span className="badge">Vendo páginas...</span>
                     ) : selectedBook.pages ? (
                       <span className="badge badge-accent">{selectedBook.pages} páginas</span>
                     ) : null}
@@ -400,7 +399,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 style={{ flexShrink: 0 }}
               >
                 <RefreshCw size={13} />
-                <span>Trocar livro</span>
+                <span>Trocar</span>
               </button>
             </div>
           )}
@@ -409,7 +408,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           <div className="form-grid-2">
             <div className="field-group">
               <label className="field-label" htmlFor="cycle-month">
-                Mês de referência <span className="field-required">*</span>
+                Mês <span className="field-required">*</span>
               </label>
               <input
                 id="cycle-month"
@@ -421,14 +420,13 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 required
               />
               <p className="field-helper">
-                Período automático: {formatDateBr(monthRange.startDate)} a{' '}
-                {formatDateBr(monthRange.endDate)}.
+                De {formatDateBr(monthRange.startDate)} a {formatDateBr(monthRange.endDate)}.
               </p>
             </div>
 
             <div className="field-group">
               <label className="field-label" htmlFor="cycle-chooser">
-                Quem escolheu este livro
+                Quem escolheu
               </label>
               <select
                 id="cycle-chooser"
@@ -442,7 +440,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
-                    {suggestedChooser?.id === m.id ? ' (próximo na fila)' : ''}
+                    {suggestedChooser?.id === m.id ? ' (da vez)' : ''}
                   </option>
                 ))}
               </select>
@@ -451,7 +449,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
 
           <div className="field-group">
             <label className="field-label" htmlFor="cycle-meeting">
-              Dia provável da reunião <span className="field-required">*</span>
+              Dia provável do encontro <span className="field-required">*</span>
             </label>
             <input
               id="cycle-meeting"
@@ -474,7 +472,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
               className="btn btn-primary"
               disabled={saving || !selectedBook}
             >
-              {saving ? 'Salvando...' : editingCycle ? 'Salvar alterações' : 'Iniciar ciclo mensal'}
+              {saving ? 'Salvando...' : editingCycle ? 'Salvar' : 'Começar leitura'}
             </button>
           </div>
         </form>

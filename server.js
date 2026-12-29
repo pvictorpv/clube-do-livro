@@ -162,11 +162,11 @@ function buildContributorsSummary(entries) {
     .map((e) => e.memberName);
 
   if (finalNames.length === 0) {
-    return 'Ainda ninguém finalizou a avaliação completa — seja a primeira pessoa a abrir o caderno do mês!';
+    return 'Ninguém opinou ainda — dá pra abrir os trabalhos!';
   }
   const list = formatNameListPt(finalNames);
-  const verb = finalNames.length === 1 ? 'já contribuiu' : 'já contribuíram';
-  return `${list} ${verb} com nota e avaliação.`;
+  const verb = finalNames.length === 1 ? 'já deixou' : 'já deixaram';
+  return `${list} ${verb} nota e opinião por lá.`;
 }
 
 function formatDateBr(isoDate) {
@@ -176,14 +176,14 @@ function formatDateBr(isoDate) {
 }
 
 function buildReminderContent({ club, cycle, recipientName, contributorsSummary, appUrl }) {
-  const firstName = (recipientName || 'Leitor(a)').trim().split(' ')[0];
+  const firstName = (recipientName || 'Oi').trim().split(' ')[0];
   const meetingDateBr = formatDateBr(cycle.meetingDate);
   const bookLabel = `"${cycle.bookTitle}" (${cycle.bookAuthor})`;
 
-  const subject = `[${club.name}] Reta final! Falta pouco para o debate de ${cycle.bookTitle}`;
-  const intro = `Oi, ${firstName}! O dia provável da nossa reunião para debater ${bookLabel} está chegando (${meetingDateBr}) e ainda falta a sua avaliação final.`;
+  const subject = `[${club.name}] Nosso encontro de ${cycle.bookTitle} tá chegando`;
+  const intro = `Oi, ${firstName}! Nosso encontro pra falar de ${bookLabel} tá previsto pro dia ${meetingDateBr} e ainda falta a sua opinião por lá.`;
   const encouragement =
-    'Deixe sua nota de 1 a 5, uma breve avaliação e pelo menos uma passagem que marcou sua leitura. Assim você desbloqueia na hora o que todos acharam do livro!';
+    'Passa rapidinho pra dar sua nota, contar o que achou e guardar um trecho que chamou atenção — assim você já libera o que o resto do grupo escreveu.';
   const text = [
     intro,
     '',
@@ -191,19 +191,19 @@ function buildReminderContent({ club, cycle, recipientName, contributorsSummary,
     '',
     encouragement,
     '',
-    `Acesse o clube para avaliar: ${appUrl}`,
+    `Entrar no clube: ${appUrl}`,
   ].join('\n');
 
   const html = buildEmailHtml({
     clubName: club.name,
-    eyebrow: 'RETA FINAL DO CLUBE',
-    title: `Falta pouco para o debate de ${cycle.bookTitle}`,
+    eyebrow: 'LEMBRETE DO ENCONTRO',
+    title: `Falta pouco pra conversar sobre ${cycle.bookTitle}`,
     greeting: `Oi, ${firstName}!`,
     body: intro,
     contributorsSummary,
     encouragement,
-    meetingLine: `Dia provável da reunião: ${meetingDateBr}`,
-    ctaLabel: 'Enviar minha avaliação agora',
+    meetingLine: `Encontro previsto: ${meetingDateBr}`,
+    ctaLabel: 'Deixar minha opinião',
     appUrl,
   });
   return { subject, text, html };

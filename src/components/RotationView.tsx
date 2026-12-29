@@ -82,12 +82,11 @@ export const RotationView: React.FC<RotationViewProps> = ({
     <div>
       <div className="catalog-header">
         <div>
-          <span className="eyebrow">Ordem Mensal</span>
-          <h1 className="page-title">Rodízio de escolhas</h1>
+          <h1 className="page-title">Quem escolhe o próximo</h1>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenMembers}>
           <Users size={14} />
-          <span>Consultar membros</span>
+          <span>Ver membros</span>
         </button>
       </div>
 
@@ -100,8 +99,7 @@ export const RotationView: React.FC<RotationViewProps> = ({
       <section>
         <div style={{ marginBottom: 14 }}>
           <p className="muted" style={{ margin: 0, fontSize: '0.88rem' }}>
-            A cada mês o próximo integrante da fila escolhe o livro do clube. Administradores podem
-            reordenar a fila ou trocar a vez quando alguém precisar.
+            A vez gira todo mês. Admins podem mudar a ordem quando precisar.
           </p>
         </div>
 
@@ -116,14 +114,14 @@ export const RotationView: React.FC<RotationViewProps> = ({
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                       <strong>{member.name}</strong>
-                      {isNext && <span className="badge badge-accent">Próxima escolha</span>}
+                      {isNext && <span className="badge badge-accent">Da vez</span>}
                       {member.role === 'admin' && (
                         <span className="badge badge-gold">
                           <Crown size={11} /> Admin
                         </span>
                       )}
                       {member.status === 'invited' && (
-                        <span className="badge">Aguardando 1.º acesso</span>
+                        <span className="badge">Convidado</span>
                       )}
                     </div>
                   </div>

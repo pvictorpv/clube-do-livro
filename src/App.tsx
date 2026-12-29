@@ -439,7 +439,7 @@ export function App() {
                 onClick={() => setActiveTab('archive')}
               >
                 <Library size={15} />
-                <span>Acervo & Ranking</span>
+                <span>Acervo</span>
               </button>
               {isAdmin && (
                 <>
@@ -463,7 +463,7 @@ export function App() {
                     onClick={() => setActiveTab('settings')}
                   >
                     <Settings size={15} />
-                    <span>Configurações</span>
+                    <span>Ajustes</span>
                   </button>
                 </>
               )}

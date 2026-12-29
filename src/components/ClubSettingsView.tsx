@@ -256,8 +256,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
     <div>
       <div className="catalog-header">
         <div>
-          <span className="eyebrow">Administração do Clube</span>
-          <h1 className="page-title">Configurações & Campos</h1>
+          <h1 className="page-title">Jeito do clube</h1>
         </div>
       </div>
 
@@ -276,12 +275,11 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
         <section className="card">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
             <Sliders size={18} color="var(--accent)" />
-            <h2 style={{ fontSize: '1.35rem' }}>Campos da ficha de leitura</h2>
+            <h2 style={{ fontSize: '1.35rem' }}>Perguntas do livro</h2>
           </div>
           <p className="muted" style={{ margin: '0 0 18px', fontSize: '0.86rem' }}>
-            Personalize o que os membros preenchem em cada livro. Nota, avaliação e passagens são
-            essenciais; você pode criar novos campos, mudar a obrigatoriedade ou arquivá-los sem
-            apagar o histórico anterior.
+            Nota, opinião e trechos são fixos. Você pode criar perguntas extras ou arquivar as que
+            não fizerem mais sentido.
           </p>
 
           <div className="ledger-list" style={{ marginBottom: 22 }}>

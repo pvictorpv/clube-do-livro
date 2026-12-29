@@ -114,26 +114,25 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
     <div>
       <div className="catalog-header">
         <div>
-          <span className="eyebrow">Memória do Clube</span>
-          <h1 className="page-title">Acervo & Estatísticas</h1>
+          <h1 className="page-title">O que já lemos</h1>
         </div>
       </div>
 
       <div className="stats-strip">
         <div className="stat-tile">
-          <div className="stat-label">Livros em {currentYear}</div>
+          <div className="stat-label">Em {currentYear}</div>
           <div className="stat-value">{stats.booksThisYear}</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Total no acervo</div>
+          <div className="stat-label">Lidos</div>
           <div className="stat-value">{stats.totalBooks}</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Média geral</div>
+          <div className="stat-label">Média</div>
           <div className="stat-value">{stats.overallAvg}</div>
         </div>
         <div className="stat-tile">
-          <div className="stat-label">Passagens salvas</div>
+          <div className="stat-label">Trechos</div>
           <div className="stat-value">{stats.totalQuotes}</div>
         </div>
       </div>
@@ -143,7 +142,7 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
           <section>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
               <Award size={18} color="var(--gold)" />
-              <h2 style={{ fontSize: '1.35rem' }}>Ranking dos mais bem avaliados</h2>
+              <h2 style={{ fontSize: '1.35rem' }}>Os favoritos</h2>
             </div>
 
             <div className="ledger-list">
@@ -161,8 +160,7 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
                         {item.cycle.bookTitle}
                       </strong>
                       <span className="muted" style={{ fontSize: '0.82rem' }}>
-                        {item.cycle.bookAuthor} • {item.cycle.monthLabel} • Escolha de{' '}
-                        {item.cycle.chooserName}
+                        {item.cycle.bookAuthor} • {item.cycle.monthLabel} • {item.cycle.chooserName}
                       </span>
                     </div>
                   </div>
@@ -183,13 +181,13 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
         <section>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
             <BookOpen size={18} color="var(--accent)" />
-            <h2 style={{ fontSize: '1.35rem' }}>Estante de leituras</h2>
+            <h2 style={{ fontSize: '1.35rem' }}>Nossa estante</h2>
           </div>
 
           {stats.cycleSummaries.length === 0 ? (
             <div className="card-subtle" style={{ textAlign: 'center', padding: 28 }}>
               <p className="muted" style={{ margin: 0 }}>
-                Os livros lidos pelo clube aparecerão aqui conforme os ciclos forem criados.
+                Os livros do clube vão aparecendo aqui a cada mês.
               </p>
             </div>
           ) : (
@@ -242,7 +240,7 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
                             <Star size={11} fill="currentColor" /> {avg.toFixed(1)}
                           </span>
                         ) : (
-                          <span className="badge">Reunião {formatDateBr(cycle.meetingDate)}</span>
+                          <span className="badge">Encontro {formatDateBr(cycle.meetingDate)}</span>
                         )}
                         <span className="badge">{cycle.chooserName}</span>
                       </div>
@@ -268,7 +266,7 @@ export const ArchiveStatsView: React.FC<ArchiveStatsViewProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Quote size={18} color="var(--accent)" />
-                <h2 style={{ fontSize: '1.35rem' }}>Caderno de passagens marcantes</h2>
+                <h2 style={{ fontSize: '1.35rem' }}>Trechos guardados</h2>
               </div>
               {stats.allQuotes.length > 12 && (
                 <button
