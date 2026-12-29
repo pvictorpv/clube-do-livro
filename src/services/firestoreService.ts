@@ -300,7 +300,7 @@ export async function updateClubSettings(
 
 export async function inviteClubMember(
   club: Club,
-  input: { name: string; email: string; phone?: string; role: 'admin' | 'member' }
+  input: { name: string; email: string }
 ): Promise<void> {
   const cleanEmail = input.email.trim().toLowerCase();
   const memberRef = doc(collection(db, 'clubMembers'));
@@ -309,7 +309,7 @@ export async function inviteClubMember(
     id: memberRef.id,
     clubId: club.id,
     name: input.name.trim(),
-    role: input.role,
+    role: 'member',
     status: 'invited',
     remindersEnabled: true,
     joinedAt: now,
@@ -319,7 +319,7 @@ export async function inviteClubMember(
     id: memberRef.id,
     clubId: club.id,
     email: cleanEmail,
-    phone: (input.phone || '').trim(),
+    phone: '',
     updatedAt: now,
   };
   try {
@@ -386,31 +386,22 @@ export async function updateClubMember(
   }
 }
 
-export async function removeClubMember(club: Club, member: ClubMember): Promise<void> {
-  const now = new Date().toISOString();
-  try {
-    const batch = writeBatch(db);
-    batch.delete(doc(db, 'clubMembers', member.id));
-    batch.delete(doc(db, 'clubMemberContacts', member.id));
-    const keyToRemove = member.userId || member.id;
-    const nextRotation = club.rotationOrder.filter((id) => id !== keyToRemove && id !== member.id);
-    const nextMemberIds = member.userId
-      ? club.memberIds.filter((id) => id !== member.userId)
-      : club.memberIds;
-    const nextAdminIds = member.userId
-      ? club.adminIds.filter((id) => id !== member.userId)
-      : club.adminIds;
-
-    batch.update(doc(db, 'clubs', club.id), {
-      memberIds: nextMemberIds,
-      adminIds: nextAdminIds,
-      rotationOrder: nextRotation,
-      updatedAt: now,
-    });
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.DELETE, `clubMembers/${member.id}`);
+export async function removeClubMember(
+  club: Club,
+  member: ClubMember,
+  confirmName: string
+): Promise<{ removed: boolean; isSelf: boolean }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(`/api/clubs/${club.id}/members/remove`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ memberId: member.id, confirmName }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível excluir o membro.');
   }
+  return data;
 }
 
 export async function saveClubField(field: ClubField): Promise<void> {

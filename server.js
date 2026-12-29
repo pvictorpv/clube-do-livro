@@ -636,7 +636,7 @@ app.post('/api/clubs/join', requireAuth, async (req, res) => {
     if (matchedInvited) {
       const invData = matchedInvited.data();
       const invContact = invitedContactMap.get(matchedInvited.id) || {};
-      role = invData.role === 'admin' ? 'admin' : 'member';
+      role = 'member';
       const idx = rotationOrder.indexOf(matchedInvited.id);
       if (idx >= 0) {
         rotationOrder[idx] = uid;
@@ -649,7 +649,7 @@ app.post('/api/clubs/join', requireAuth, async (req, res) => {
         clubId,
         userId: uid,
         name: displayName || invData.name,
-        role,
+        role: 'member',
         status: 'active',
         remindersEnabled: invData.remindersEnabled !== false,
         joinedAt: now,
@@ -695,15 +695,90 @@ app.post('/api/clubs/join', requireAuth, async (req, res) => {
       rotationOrder,
       updatedAt: now,
     };
-    if (role === 'admin') {
-      clubUpdate.adminIds = FieldValue.arrayUnion(uid);
-    }
     await clubDoc.ref.update(clubUpdate);
 
     return res.json({ clubId, clubName: club.name, alreadyMember: false });
   } catch (err) {
     console.error('POST /api/clubs/join error:', err);
     return res.status(500).json({ error: 'Não foi possível entrar no clube agora.' });
+  }
+});
+
+app.post('/api/clubs/:clubId/members/remove', requireAuth, async (req, res) => {
+  try {
+    const { clubId } = req.params;
+    const targetMemberId = String(req.body?.memberId || '').trim();
+    const confirmName = String(req.body?.confirmName || '').trim();
+
+    if (!targetMemberId) {
+      return res.status(400).json({ error: 'Membro não especificado.' });
+    }
+
+    const [clubSnap, memberSnap] = await Promise.all([
+      adminDb.collection('clubs').doc(clubId).get(),
+      adminDb.collection('clubMembers').doc(targetMemberId).get(),
+    ]);
+
+    if (!clubSnap.exists) {
+      return res.status(404).json({ error: 'Clube não encontrado.' });
+    }
+    if (!memberSnap.exists) {
+      return res.status(404).json({ error: 'Membro não encontrado neste clube.' });
+    }
+
+    const club = clubSnap.data();
+    const member = memberSnap.data();
+    if (member.clubId !== clubId) {
+      return res.status(400).json({ error: 'Membro não pertence a este clube.' });
+    }
+
+    const callerUid = req.user.uid;
+    const isCallerAdmin = Array.isArray(club.adminIds) && club.adminIds.includes(callerUid);
+    const isSelf = Boolean(member.userId && member.userId === callerUid);
+
+    if (!isCallerAdmin && !isSelf) {
+      return res.status(403).json({ error: 'Sem permissão para excluir este membro.' });
+    }
+
+    if (member.userId && member.userId === club.ownerId) {
+      return res.status(400).json({
+        error: 'O criador do clube não pode ser removido.',
+      });
+    }
+
+    const expectedName = String(member.name || '').trim().toLowerCase();
+    if (!expectedName || confirmName.toLowerCase() !== expectedName) {
+      return res.status(400).json({
+        error: `Digite exatamente "${member.name}" para confirmar a exclusão.`,
+      });
+    }
+
+    const keyToRemove = member.userId || targetMemberId;
+    const nextRotation = (Array.isArray(club.rotationOrder) ? club.rotationOrder : []).filter(
+      (id) => id !== keyToRemove && id !== targetMemberId
+    );
+    const nextMemberIds = (Array.isArray(club.memberIds) ? club.memberIds : []).filter(
+      (id) => id !== member.userId
+    );
+    const nextAdminIds = (Array.isArray(club.adminIds) ? club.adminIds : []).filter(
+      (id) => id !== member.userId
+    );
+
+    const batch = adminDb.batch();
+    batch.delete(adminDb.collection('clubMembers').doc(targetMemberId));
+    batch.delete(adminDb.collection('clubMemberContacts').doc(targetMemberId));
+    batch.update(clubSnap.ref, {
+      memberIds: nextMemberIds,
+      adminIds: nextAdminIds,
+      rotationOrder: nextRotation,
+      updatedAt: new Date().toISOString(),
+    });
+    await batch.commit();
+
+    return res.json({ removed: true, isSelf });
+  } catch (err) {
+    console.error('POST /api/clubs/:clubId/members/remove error:', err);
+    return res.status(500).json({ error: 'Não foi possível excluir o membro agora.' });
   }
 });
 

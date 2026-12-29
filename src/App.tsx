@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { BookOpen, Library, Mail, Settings, Users } from 'lucide-react';
+import { BookOpen, Library, ListOrdered, Mail, Settings, Users } from 'lucide-react';
 import {
   auth,
   getStandaloneBrowserUrl,
@@ -43,13 +43,14 @@ import { Header } from './components/Header';
 import { LandingWelcome } from './components/LandingWelcome';
 import { CurrentBookView } from './components/CurrentBookView';
 import { RotationView } from './components/RotationView';
+import { MembersView } from './components/MembersView';
 import { ArchiveStatsView } from './components/ArchiveStatsView';
 import { RemindersView } from './components/RemindersView';
 import { ClubSettingsView } from './components/ClubSettingsView';
 import { NewCycleModal } from './components/NewCycleModal';
 import { ProfileModal } from './components/ProfileModal';
 
-type TabKey = 'book' | 'rotation' | 'archive' | 'reminders' | 'settings';
+type TabKey = 'book' | 'members' | 'rotation' | 'archive' | 'reminders' | 'settings';
 
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -403,12 +404,21 @@ export function App() {
               </button>
               <button
                 type="button"
+                id="tab-members"
+                className={`nav-tab ${activeTab === 'members' ? 'active' : ''}`}
+                onClick={() => setActiveTab('members')}
+              >
+                <Users size={15} />
+                <span>Membros ({members.length})</span>
+              </button>
+              <button
+                type="button"
                 id="tab-rotation"
                 className={`nav-tab ${activeTab === 'rotation' ? 'active' : ''}`}
                 onClick={() => setActiveTab('rotation')}
               >
-                <Users size={15} />
-                <span>Rodízio ({members.length})</span>
+                <ListOrdered size={15} />
+                <span>Rodízio</span>
               </button>
               <button
                 type="button"
@@ -499,6 +509,29 @@ export function App() {
                 />
               )}
 
+              {activeTab === 'members' && (
+                <MembersView
+                  club={activeClub}
+                  members={members}
+                  currentUserId={authUser.uid}
+                  isAdmin={isAdmin}
+                  onInviteMember={async (payload) => {
+                    await inviteClubMember(activeClub, payload);
+                  }}
+                  onToggleRole={async (member) => {
+                    await updateClubMember(activeClub, member, {
+                      role: member.role === 'admin' ? 'member' : 'admin',
+                    });
+                  }}
+                  onRemoveMember={async (member, confirmName) => {
+                    await removeClubMember(activeClub, member, confirmName);
+                    if (member.userId === authUser.uid) {
+                      setActiveTab('book');
+                    }
+                  }}
+                />
+              )}
+
               {activeTab === 'rotation' && (
                 <RotationView
                   club={activeClub}
@@ -510,17 +543,7 @@ export function App() {
                       ...(typeof nextIdx === 'number' ? { currentRotationIndex: nextIdx } : {}),
                     });
                   }}
-                  onInviteMember={async (payload) => {
-                    await inviteClubMember(activeClub, payload);
-                  }}
-                  onToggleRole={async (member) => {
-                    await updateClubMember(activeClub, member, {
-                      role: member.role === 'admin' ? 'member' : 'admin',
-                    });
-                  }}
-                  onRemoveMember={async (member) => {
-                    await removeClubMember(activeClub, member);
-                  }}
+                  onOpenMembers={() => setActiveTab('members')}
                 />
               )}
 

@@ -105,6 +105,27 @@ export function formatDateBr(isoDate?: string): string {
   return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
+export function getCurrentMonthKey(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function getMonthDateRange(monthKey: string): { startDate: string; endDate: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) {
+    const today = new Date().toISOString().slice(0, 10);
+    return { startDate: today, endDate: today };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const lastDay = new Date(year, month, 0).getDate();
+  const mm = String(month).padStart(2, '0');
+  return {
+    startDate: `${year}-${mm}-01`,
+    endDate: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
 export function computeMidpointDate(startIso: string, endIso: string): string {
   const start = Date.parse(`${startIso}T12:00:00Z`);
   const end = Date.parse(`${endIso}T12:00:00Z`);

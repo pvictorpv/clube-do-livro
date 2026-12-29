@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Calendar, Check, RefreshCw, Search, X } from 'lucide-react';
-import { computeMidpointDate, formatMonthLabel } from '../constants/defaultFields';
+import { Check, RefreshCw, Search, X } from 'lucide-react';
+import {
+  computeMidpointDate,
+  formatDateBr,
+  formatMonthLabel,
+  getCurrentMonthKey,
+  getMonthDateRange,
+} from '../constants/defaultFields';
 import { fetchBookPages, searchBooks } from '../services/firestoreService';
 import type { BookSearchResult, Club, ClubMember, ReadingCycle } from '../types';
 
@@ -26,12 +32,11 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
   onSave,
   onClose,
 }) => {
-  const today = new Date();
-  const defaultMonthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
-  const defaultStart = today.toISOString().slice(0, 10);
-  const defaultMeeting = new Date(today.getTime() + 28 * 86400000).toISOString().slice(0, 10);
+  const minMonthKey = getCurrentMonthKey();
+  const initialMonthKey = editingCycle?.monthKey || minMonthKey;
+  const initialRange = getMonthDateRange(initialMonthKey);
 
-  const [monthKey, setMonthKey] = useState(editingCycle?.monthKey || defaultMonthKey);
+  const [monthKey, setMonthKey] = useState(initialMonthKey);
   const [chooserId, setChooserId] = useState(
     editingCycle?.chooserMemberId || suggestedChooser?.id || members[0]?.id || ''
   );
@@ -55,8 +60,9 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
       : null
   );
 
-  const [startDate, setStartDate] = useState(editingCycle?.startDate || defaultStart);
-  const [meetingDate, setMeetingDate] = useState(editingCycle?.meetingDate || defaultMeeting);
+  const [meetingDate, setMeetingDate] = useState(
+    editingCycle?.meetingDate || initialRange.endDate
+  );
 
   const [queryText, setQueryText] = useState('');
   const [searching, setSearching] = useState(false);
@@ -65,6 +71,20 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
   const [results, setResults] = useState<BookSearchResult[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const monthRange = getMonthDateRange(monthKey);
+
+  function handleMonthChange(nextMonth: string) {
+    if (!nextMonth) return;
+    if (nextMonth < minMonthKey) {
+      setError('Não é possível escolher um mês que já passou.');
+      return;
+    }
+    setError(null);
+    setMonthKey(nextMonth);
+    const nextRange = getMonthDateRange(nextMonth);
+    setMeetingDate(nextRange.endDate);
+  }
 
   async function runBookSearch(term: string) {
     const clean = term.trim();
@@ -102,7 +122,6 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
     return () => clearTimeout(timer);
   }, [queryText]);
 
-  // If editing an older cycle that didn't have page count yet, fetch it automatically
   useEffect(() => {
     if (!selectedBook || selectedBook.pages) return;
     let cancelled = false;
@@ -142,10 +161,20 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
       setError('Busque e selecione um livro na lista para continuar.');
       return;
     }
+    if (!editingCycle && monthKey < minMonthKey) {
+      setError('Não é possível escolher um mês que já passou.');
+      return;
+    }
+    if (editingCycle && monthKey !== editingCycle.monthKey && monthKey < minMonthKey) {
+      setError('Não é possível alterar para um mês que já passou.');
+      return;
+    }
     if (!meetingDate) {
       setError('Informe o dia provável da reunião.');
       return;
     }
+
+    const { startDate, endDate } = getMonthDateRange(monthKey);
     const chosenMember = members.find((m) => m.id === chooserId);
 
     setSaving(true);
@@ -165,7 +194,7 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           ...(selectedBook.pages && selectedBook.pages > 0 ? { bookPages: selectedBook.pages } : {}),
           bookPublishedYear: selectedBook.publishedYear.trim(),
           startDate,
-          midPeriodDate: computeMidpointDate(startDate, meetingDate),
+          midPeriodDate: computeMidpointDate(startDate, endDate),
           meetingDate,
           status: editingCycle?.status || 'active',
           createdBy: editingCycle?.createdBy || currentUserId,
@@ -337,16 +366,21 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
           <div className="form-grid-2">
             <div className="field-group">
               <label className="field-label" htmlFor="cycle-month">
-                Mês de referência
+                Mês de referência <span className="field-required">*</span>
               </label>
               <input
                 id="cycle-month"
                 type="month"
                 className="input"
+                min={minMonthKey}
                 value={monthKey}
-                onChange={(e) => setMonthKey(e.target.value)}
+                onChange={(e) => handleMonthChange(e.target.value)}
                 required
               />
+              <p className="field-helper">
+                Período automático: {formatDateBr(monthRange.startDate)} a{' '}
+                {formatDateBr(monthRange.endDate)}.
+              </p>
             </div>
 
             <div className="field-group">
@@ -369,40 +403,19 @@ export const NewCycleModal: React.FC<NewCycleModalProps> = ({
             </div>
           </div>
 
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
-            <span className="eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Calendar size={13} /> Datas do Ciclo
-            </span>
-
-            <div className="form-grid-2" style={{ marginTop: 10 }}>
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-start">
-                  Início da leitura
-                </label>
-                <input
-                  id="cycle-start"
-                  type="date"
-                  className="input"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="cycle-meeting">
-                  Dia provável da reunião <span className="field-required">*</span>
-                </label>
-                <input
-                  id="cycle-meeting"
-                  type="date"
-                  className="input"
-                  value={meetingDate}
-                  onChange={(e) => setMeetingDate(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor="cycle-meeting">
+              Dia provável da reunião <span className="field-required">*</span>
+            </label>
+            <input
+              id="cycle-meeting"
+              type="date"
+              className="input"
+              min={monthRange.startDate}
+              value={meetingDate}
+              onChange={(e) => setMeetingDate(e.target.value)}
+              required
+            />
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 6 }}>

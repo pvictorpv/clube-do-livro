@@ -22,6 +22,7 @@ import {
   formatDateBr,
   formatNameListPt,
   getGoogleCalendarUrl,
+  getMonthDateRange,
 } from '../constants/defaultFields';
 import type {
   Club,
@@ -398,7 +399,10 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                   Dia provável da reunião: {formatDateBr(cycle.meetingDate)}
                 </span>
                 <span className="meeting-sub">
-                  Início da leitura: {formatDateBr(cycle.startDate)}
+                  {(() => {
+                    const monthRange = getMonthDateRange(cycle.monthKey);
+                    return `Período do ciclo: ${formatDateBr(monthRange.startDate)} a ${formatDateBr(monthRange.endDate)}`;
+                  })()}
                 </span>
               </div>
 
