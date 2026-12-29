@@ -33,6 +33,8 @@ const CSP_HEADER = [
   "img-src 'self' data: https://*.mzstatic.com https://books.google.com https://*.googleusercontent.com https://covers.openlibrary.org https://*.googleapis.com",
   "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com",
   "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com",
+  "manifest-src 'self'",
+  "worker-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -56,6 +58,11 @@ app.use((req, res, next) => {
   }
   if (req.path.startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
+  } else if (req.path === '/sw.js') {
+    res.setHeader('Cache-Control', 'no-cache');
+  } else if (req.path === '/manifest.webmanifest') {
+    res.type('application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
   }
   return next();
 });

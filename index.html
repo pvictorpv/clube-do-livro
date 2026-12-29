@@ -8,10 +8,19 @@
       name="description"
       content="Um livro por mês, conversa de verdade. Notas, impressões sem spoiler e trechos marcantes com quem você gosta de ler."
     />
+    <meta name="theme-color" content="#F7F3EA" />
+    <meta name="application-name" content="Livro Sem Filtro" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Livro Sem Filtro" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23F7F3EA' stroke='%23CEC4B2'/%3E%3Crect x='4' y='5' width='2.5' height='22' rx='1' fill='%238C3B2B' opacity='0.55'/%3E%3Cpath d='M10 10.5c2.2 0 4.2.8 5.5 2.2 1.3-1.4 3.3-2.2 5.5-2.2h2.5v11.5H21c-2.2 0-4.2.8-5.5 2.2-1.3-1.4-3.3-2.2-5.5-2.2H8.5V10.5H10z' fill='none' stroke='%238C3B2B' stroke-width='1.8' stroke-linejoin='round'/%3E%3Cline x1='15.5' y1='12.7' x2='15.5' y2='24' stroke='%238C3B2B' stroke-width='1.6'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%238C3B2B'/%3E%3Cpath d='M9 10.5c2.2 0 4.2.8 5.5 2.2 1.3-1.4 3.3-2.2 5.5-2.2h2.5v11.5H20c-2.2 0-4.2.8-5.5 2.2-1.3-1.4-3.3-2.2-5.5-2.2H7.5V10.5H9z' fill='none' stroke='%23FDFBF7' stroke-width='1.9' stroke-linejoin='round'/%3E%3Cline x1='14.5' y1='12.7' x2='14.5' y2='24' stroke='%23FDFBF7' stroke-width='1.6'/%3E%3C/svg%3E"
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -26,6 +35,8 @@
           var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
           var theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
           document.documentElement.setAttribute('data-theme', theme);
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#141210' : '#F7F3EA');
         } catch (e) {}
       })();
     </script>

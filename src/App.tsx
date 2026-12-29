@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { BookOpen, Library, ListOrdered, Mail, Settings, Users } from 'lucide-react';
 import {
   auth,
+  completeRedirectSignIn,
   getStandaloneBrowserUrl,
   isEmbeddedPreview,
   POPUP_FALLBACK_CODES,
@@ -53,6 +54,8 @@ import { RemindersView } from './components/RemindersView';
 import { ClubSettingsView } from './components/ClubSettingsView';
 import { NewCycleModal } from './components/NewCycleModal';
 import { ProfileModal } from './components/ProfileModal';
+import { InstallAppModal } from './components/InstallAppModal';
+import { usePwaInstall } from './hooks/usePwaInstall';
 
 type TabKey = 'book' | 'members' | 'rotation' | 'archive' | 'reminders' | 'settings';
 
@@ -84,14 +87,36 @@ export function App() {
   const [showClubModal, setShowClubModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showCycleModal, setShowCycleModal] = useState(false);
+  const [showInstallModal, setShowInstallModal] = useState(false);
   const [editingCycle, setEditingCycle] = useState<ReadingCycle | null>(null);
 
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [showOpenInBrowser, setShowOpenInBrowser] = useState(false);
 
-  // Sync light/dark theme attribute
+  const pwaInstall = usePwaInstall();
+
+  async function handleInstallClick() {
+    if (pwaInstall.canPromptNative) {
+      const outcome = await pwaInstall.triggerNativeInstall();
+      if (outcome === 'unavailable') {
+        setShowInstallModal(true);
+      }
+      return;
+    }
+    setShowInstallModal(true);
+  }
+
+  // Sync light/dark theme attribute + mobile browser theme-color bar
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#141210' : '#F7F3EA');
+    }
+    const appleStatus = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+    if (appleStatus) {
+      appleStatus.setAttribute('content', theme === 'dark' ? 'black' : 'default');
+    }
     try {
       localStorage.setItem('livro-sem-filtro-theme', theme);
     } catch {
@@ -110,8 +135,9 @@ export function App() {
     document.documentElement.setAttribute('data-accent', accent);
   }, [activeClub?.accentTheme]);
 
-  // Auth listener + gated Firestore subscriptions
+  // Complete any pending redirect sign-in (iOS standalone PWA fallback) + auth listener
   useEffect(() => {
+    completeRedirectSignIn().catch(() => {});
     let unsubProfile: (() => void) | null = null;
     let unsubClubs: (() => void) | null = null;
 
@@ -397,6 +423,8 @@ export function App() {
           setActiveTab('book');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        showInstallButton={pwaInstall.showInstallButton}
+        onInstallClick={handleInstallClick}
         userProfile={userProfile}
         isSignedIn={Boolean(authUser)}
       />
@@ -673,6 +701,16 @@ export function App() {
           }}
         />
       )}
+
+      <InstallAppModal
+        isOpen={showInstallModal}
+        onClose={() => setShowInstallModal(false)}
+        isIos={pwaInstall.isIos}
+        isIosSafari={pwaInstall.isIosSafari}
+        isAndroid={pwaInstall.isAndroid}
+        canPromptNative={pwaInstall.canPromptNative}
+        onTriggerNativeInstall={pwaInstall.triggerNativeInstall}
+      />
     </div>
   );
 }

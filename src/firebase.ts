@@ -1,5 +1,13 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -92,12 +100,30 @@ export function isEmbeddedPreview(): boolean {
   }
 }
 
+export function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    nav.standalone === true
+  );
+}
+
 export function getStandaloneBrowserUrl(): string {
   const url = new URL(window.location.href);
   if (url.hostname === '127.0.0.1') {
     url.hostname = 'localhost';
   }
   return url.toString();
+}
+
+export async function completeRedirectSignIn(): Promise<User | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    return result?.user || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function signInWithGoogle(): Promise<User> {
@@ -110,8 +136,22 @@ export async function signInWithGoogle(): Promise<User> {
 
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  return result.user;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return result.user;
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      isStandalonePwa() &&
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported')
+    ) {
+      await signInWithRedirect(auth, provider);
+      throw new Error('Redirecionando para concluir o login com Google...');
+    }
+    throw err;
+  }
 }
 
 export async function signOutUser(): Promise<void> {

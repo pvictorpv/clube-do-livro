@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Moon, Plus, Sun } from 'lucide-react';
+import { BookOpen, Download, Moon, Plus, Sun } from 'lucide-react';
 import type { Club, UserProfile } from '../types';
 
 interface HeaderProps {
@@ -12,6 +12,8 @@ interface HeaderProps {
   onOpenProfile: () => void;
   onSignIn: () => void;
   onGoHome: () => void;
+  showInstallButton: boolean;
+  onInstallClick: () => void;
   userProfile: UserProfile | null;
   isSignedIn: boolean;
 }
@@ -26,6 +28,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenProfile,
   onSignIn,
   onGoHome,
+  showInstallButton,
+  onInstallClick,
   userProfile,
   isSignedIn,
 }) => {
@@ -77,6 +81,20 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         <div className="topbar-actions">
+          {showInstallButton && (
+            <button
+              type="button"
+              id="install-pwa-header-btn"
+              className="btn btn-secondary btn-sm topbar-install-btn"
+              onClick={onInstallClick}
+              title="Instalar app na tela inicial"
+              aria-label="Instalar Livro Sem Filtro na tela inicial"
+            >
+              <Download size={14} />
+              <span className="hide-xs">Instalar</span>
+            </button>
+          )}
+
           {isSignedIn && (
             <button
               type="button"
