@@ -139,7 +139,7 @@ export interface ReminderLog {
 }
 
 export interface BookSearchResult {
-  source: 'google_books' | 'open_library';
+  source: 'apple_books' | 'google_books' | 'open_library';
   externalId: string;
   title: string;
   author: string;
@@ -155,19 +155,11 @@ export interface ReminderRecipient {
   email: string;
   phone?: string;
   status: MemberStatus;
-  hasMidPeriodOnly?: boolean;
   alreadyNotified: boolean;
 }
 
 export interface ReminderPreviewResponse {
   providerMode: 'smtp' | 'brevo' | 'preview';
-  midPeriod: {
-    date: string;
-    enabled: boolean;
-    contributorsSummary: string;
-    pending: ReminderRecipient[];
-    preview: { subject: string; text: string; html: string };
-  };
   deadline: {
     meetingDate: string;
     daysBefore: number;

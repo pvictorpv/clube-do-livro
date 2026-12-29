@@ -356,14 +356,85 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, database: firebaseConfig.firestoreDatabaseId });
 });
 
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function normalizeBookKey(title, author) {
+  return `${title}::${author}`
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9:]+/g, ' ')
+    .trim();
+}
+
+function isLatinScript(text) {
+  if (!text) return false;
+  return /^[A-Za-zÀ-ÖØ-öø-ÿ0-9\s.,'’\-()&]+$/.test(text);
+}
+
 app.get('/api/books/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (q.length < 2) {
     return res.json({ books: [] });
   }
 
+  // 1. Primary: Apple Books Brazil (editions published in Brazil with Portuguese titles, authors, and synopses)
   try {
-    const gbUrl = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=8&printType=books`;
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&country=br&media=ebook&lang=pt_br&limit=16`;
+    const itRes = await fetch(itunesUrl, { signal: AbortSignal.timeout(7000) });
+    if (itRes.ok) {
+      const itData = await itRes.json();
+      const results = Array.isArray(itData.results) ? itData.results : [];
+      if (results.length > 0) {
+        const seen = new Set();
+        const books = [];
+        for (const item of results) {
+          const title = String(item.trackName || '').trim();
+          const author = String(item.artistName || '').trim();
+          if (!title || !author) continue;
+          const dedupeKey = normalizeBookKey(title, author);
+          if (seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          const rawArt = String(item.artworkUrl100 || item.artworkUrl60 || '');
+          const coverUrl = rawArt
+            .replace(/^http:\/\//i, 'https://')
+            .replace(/100x100bb|60x60bb/g, '600x600bb');
+          books.push({
+            source: 'apple_books',
+            externalId: String(item.trackId || dedupeKey),
+            title,
+            author,
+            coverUrl,
+            synopsis: decodeHtmlEntities(item.description || '').slice(0, 1200),
+            publishedYear: item.releaseDate ? String(item.releaseDate).slice(0, 4) : '',
+          });
+          if (books.length >= 8) break;
+        }
+        if (books.length > 0) {
+          return res.json({ books });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Apple Books BR lookup fallback:', err?.message || err);
+  }
+
+  // 2. Secondary: Google Books filtered to Brazilian Portuguese
+  try {
+    const gbUrl = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&langRestrict=pt&country=BR&maxResults=8&printType=books`;
     const gbRes = await fetch(gbUrl, { signal: AbortSignal.timeout(7000) });
     if (gbRes.ok) {
       const gbData = await gbRes.json();
@@ -379,7 +450,7 @@ app.get('/api/books/search', async (req, res) => {
             title: info.title || 'Sem título',
             author: Array.isArray(info.authors) ? info.authors.join(', ') : 'Autor desconhecido',
             coverUrl,
-            synopsis: (info.description || '').replace(/<[^>]+>/g, '').slice(0, 1200),
+            synopsis: decodeHtmlEntities(info.description || '').slice(0, 1200),
             pages: typeof info.pageCount === 'number' ? info.pageCount : undefined,
             publishedYear: info.publishedDate ? String(info.publishedDate).slice(0, 4) : '',
           };
@@ -388,25 +459,33 @@ app.get('/api/books/search', async (req, res) => {
       }
     }
   } catch (err) {
-    console.warn('Google Books lookup fallback:', err?.message || err);
+    console.warn('Google Books PT lookup fallback:', err?.message || err);
   }
 
+  // 3. Tertiary: Open Library restricted to Portuguese editions and Latin-script authors
   try {
-    const olUrl = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8`;
+    const olUrl = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&language=por&limit=10`;
     const olRes = await fetch(olUrl, { signal: AbortSignal.timeout(7000) });
     if (olRes.ok) {
       const olData = await olRes.json();
       const docs = Array.isArray(olData.docs) ? olData.docs : [];
-      const books = docs.map((doc) => ({
-        source: 'open_library',
-        externalId: doc.key || doc.title,
-        title: doc.title || 'Sem título',
-        author: Array.isArray(doc.author_name) ? doc.author_name.join(', ') : 'Autor desconhecido',
-        coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg` : '',
-        synopsis: '',
-        pages: typeof doc.number_of_pages_median === 'number' ? doc.number_of_pages_median : undefined,
-        publishedYear: doc.first_publish_year ? String(doc.first_publish_year) : '',
-      }));
+      const books = docs
+        .map((doc) => {
+          const authors = Array.isArray(doc.author_name) ? doc.author_name : [];
+          const latinAuthors = authors.filter((a) => isLatinScript(a));
+          const author = (latinAuthors.length > 0 ? latinAuthors : authors).join(', ') || 'Autor desconhecido';
+          return {
+            source: 'open_library',
+            externalId: doc.key || doc.title,
+            title: doc.title || 'Sem título',
+            author,
+            coverUrl: doc.cover_i ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg` : '',
+            synopsis: '',
+            pages: typeof doc.number_of_pages_median === 'number' ? doc.number_of_pages_median : undefined,
+            publishedYear: doc.first_publish_year ? String(doc.first_publish_year) : '',
+          };
+        })
+        .slice(0, 8);
       return res.json({ books });
     }
   } catch (err) {
@@ -600,25 +679,10 @@ app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, asy
     }
 
     const appUrl = process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
-    const sampleMidName = plan.midPending[0]?.name || 'Membro';
     const sampleDeadlineName = plan.deadlinePending[0]?.name || 'Membro';
 
     return res.json({
       providerMode: plan.providerMode,
-      midPeriod: {
-        date: plan.cycle.midPeriodDate,
-        enabled: plan.club.midPeriodReminderEnabled !== false,
-        contributorsSummary: plan.midSummary,
-        pending: plan.midPending,
-        preview: buildReminderContent({
-          club: plan.club,
-          cycle: plan.cycle,
-          recipientName: sampleMidName,
-          type: 'mid_period',
-          contributorsSummary: plan.midSummary,
-          appUrl,
-        }),
-      },
       deadline: {
         meetingDate: plan.cycle.meetingDate,
         daysBefore: plan.club.deadlineReminderDaysBefore ?? 3,
@@ -633,7 +697,7 @@ app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, asy
           appUrl,
         }),
       },
-      logs: plan.logs.slice(0, 40),
+      logs: plan.logs.filter((l) => l.type === 'deadline').slice(0, 40),
     });
   } catch (err) {
     console.error('reminders/preview error:', err);
@@ -644,19 +708,16 @@ app.get('/api/clubs/:clubId/cycles/:cycleId/reminders/preview', requireAuth, asy
 app.post('/api/clubs/:clubId/cycles/:cycleId/reminders/send', requireAuth, async (req, res) => {
   try {
     const { clubId, cycleId } = req.params;
-    const type = req.body?.type === 'mid_period' ? 'mid_period' : req.body?.type === 'deadline' ? 'deadline' : null;
+    const type = 'deadline';
     const forceResend = Boolean(req.body?.forceResend);
-    if (!type) {
-      return res.status(400).json({ error: 'Tipo de lembrete inválido.' });
-    }
 
     const plan = await computeReminderPlan(clubId, cycleId);
     if (!Array.isArray(plan.club.adminIds) || !plan.club.adminIds.includes(req.user.uid)) {
       return res.status(403).json({ error: 'Apenas administradores do clube podem disparar lembretes.' });
     }
 
-    const pendingList = type === 'mid_period' ? plan.midPending : plan.deadlinePending;
-    const contributorsSummary = type === 'mid_period' ? plan.midSummary : plan.deadlineSummary;
+    const pendingList = plan.deadlinePending;
+    const contributorsSummary = plan.deadlineSummary;
     const appUrl = process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
 
     const results = [];
@@ -762,64 +823,56 @@ app.post('/api/cron/reminders', async (req, res) => {
       const plan = await computeReminderPlan(cycle.clubId, cycle.id);
       const appUrl = process.env.APP_BASE_URL || `${req.protocol}://${req.get('host')}`;
 
-      const typesToRun = [];
-      if (plan.club.midPeriodReminderEnabled !== false && cycle.midPeriodDate === todayIso) {
-        typesToRun.push('mid_period');
-      }
-      if (cycle.meetingDate) {
-        const meetingMs = Date.parse(`${cycle.meetingDate}T12:00:00Z`);
-        const daysBefore = Number(plan.club.deadlineReminderDaysBefore ?? 3);
-        const deadlineDate = new Date(meetingMs - daysBefore * 86400000).toISOString().slice(0, 10);
-        if (deadlineDate === todayIso) {
-          typesToRun.push('deadline');
-        }
-      }
+      if (!cycle.meetingDate) continue;
+      const meetingMs = Date.parse(`${cycle.meetingDate}T12:00:00Z`);
+      const daysBefore = Number(plan.club.deadlineReminderDaysBefore ?? 3);
+      const deadlineDate = new Date(meetingMs - daysBefore * 86400000).toISOString().slice(0, 10);
+      if (deadlineDate !== todayIso) continue;
 
-      for (const type of typesToRun) {
-        const pendingList = type === 'mid_period' ? plan.midPending : plan.deadlinePending;
-        const contributorsSummary = type === 'mid_period' ? plan.midSummary : plan.deadlineSummary;
-        let dispatched = 0;
+      const type = 'deadline';
+      const pendingList = plan.deadlinePending;
+      const contributorsSummary = plan.deadlineSummary;
+      let dispatched = 0;
 
-        for (const recipient of pendingList) {
-          if (!recipient.email || recipient.alreadyNotified) continue;
-          const content = buildReminderContent({
-            club: plan.club,
-            cycle,
-            recipientName: recipient.name,
-            type,
-            contributorsSummary,
-            appUrl,
+      for (const recipient of pendingList) {
+        if (!recipient.email || recipient.alreadyNotified) continue;
+        const content = buildReminderContent({
+          club: plan.club,
+          cycle,
+          recipientName: recipient.name,
+          type,
+          contributorsSummary,
+          appUrl,
+        });
+        const emailHash = crypto.createHash('sha1').update(recipient.email.toLowerCase()).digest('hex').slice(0, 12);
+        const logId = `${cycle.id}_${type}_${emailHash}`;
+        try {
+          const delivery = await deliverEmail({
+            to: recipient.email,
+            toName: recipient.name,
+            subject: content.subject,
+            text: content.text,
+            html: content.html,
           });
-          const emailHash = crypto.createHash('sha1').update(recipient.email.toLowerCase()).digest('hex').slice(0, 12);
-          const logId = `${cycle.id}_${type}_${emailHash}`;
-          try {
-            const delivery = await deliverEmail({
-              to: recipient.email,
-              toName: recipient.name,
-              subject: content.subject,
-              text: content.text,
-              html: content.html,
-            });
-            await adminDb.collection('reminderLogs').doc(logId).set({
-              id: logId,
-              clubId: cycle.clubId,
-              cycleId: cycle.id,
-              type,
-              recipientName: recipient.name,
-              recipientEmail: recipient.email,
-              subject: content.subject,
-              contributorsSummary,
-              deliveryMode: delivery.mode,
-              status: delivery.status,
-              sentAt: new Date().toISOString(),
-            });
-            dispatched += 1;
-          } catch (err) {
-            console.error('Cron email error:', err?.message || err);
-          }
+          await adminDb.collection('reminderLogs').doc(logId).set({
+            id: logId,
+            clubId: cycle.clubId,
+            cycleId: cycle.id,
+            type,
+            recipientName: recipient.name,
+            recipientEmail: recipient.email,
+            subject: content.subject,
+            contributorsSummary,
+            deliveryMode: delivery.mode,
+            status: delivery.status,
+            sentAt: new Date().toISOString(),
+          });
+          dispatched += 1;
+        } catch (err) {
+          console.error('Cron email error:', err?.message || err);
         }
-        summary.push({ clubId: cycle.clubId, cycleId: cycle.id, type, dispatched });
       }
+      summary.push({ clubId: cycle.clubId, cycleId: cycle.id, type, dispatched });
     }
 
     return res.json({ date: todayIso, summary });

@@ -95,8 +95,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               required
             />
             <p className="field-helper">
-              Enviamos no máximo 2 avisos por ciclo: na metade do período (caso ainda não tenha
-              registrado nada) e perto da reunião.
+              Usado para avisar perto do dia provável da reunião caso você ainda não tenha enviado
+              sua avaliação.
             </p>
           </div>
 

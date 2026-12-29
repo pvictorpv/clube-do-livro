@@ -114,12 +114,16 @@ html,
 body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   background-color: var(--bg-paper);
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
   transition: background-color 0.22s ease, color 0.22s ease;
 }
 
@@ -146,6 +150,7 @@ h3,
   letter-spacing: -0.015em;
   color: var(--ink);
   margin: 0;
+  overflow-wrap: break-word;
 }
 
 .mono {
@@ -155,6 +160,9 @@ h3,
 /* Layout shell */
 .app-shell {
   min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }
@@ -1197,17 +1205,81 @@ h3,
 
 /* Responsive */
 @media (max-width: 760px) {
+  .container {
+    padding: 0 14px;
+  }
+
+  .main-content {
+    padding: 20px 0 48px;
+  }
+
+  .topbar-inner {
+    flex-wrap: wrap;
+    padding: 10px 0;
+    min-height: auto;
+    gap: 10px;
+  }
+
+  .brand-group {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .club-select {
+    max-width: 100%;
+    flex: 1 1 160px;
+    font-size: 16px;
+    min-height: 40px;
+  }
+
+  .topbar-actions {
+    gap: 6px;
+  }
+
+  .catalog-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
   .book-hero {
     grid-template-columns: 1fr;
-    justify-items: start;
+    justify-items: center;
+    gap: 18px;
+  }
+
+  .book-hero > div {
+    width: 100%;
+    min-width: 0;
   }
 
   .book-cover-frame {
-    width: 140px;
+    width: 148px;
+  }
+
+  .meeting-strip {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px;
+  }
+
+  .meeting-actions {
+    width: 100%;
+  }
+
+  .meeting-actions .btn {
+    flex: 1 1 auto;
   }
 
   .stats-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .stat-tile {
+    padding: 14px;
   }
 
   .form-grid-2,
@@ -1220,17 +1292,39 @@ h3,
     grid-template-columns: 1fr;
   }
 
-  .card {
-    padding: 18px;
+  .card,
+  .review-card {
+    padding: 16px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: break-word;
   }
 
   .ledger-row {
     flex-direction: column;
     align-items: flex-start;
+    padding: 14px;
+    word-break: break-word;
   }
 
+  .modal-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .modal-panel {
+    padding: 18px 16px;
+    width: 100%;
+    max-width: 100%;
+    max-height: 88vh;
+    border-radius: var(--radius-lg) var(--radius-lg) var(--radius-sm) var(--radius-sm);
+  }
+
+  /* Prevent iOS Safari auto-zoom when focusing form fields */
   .input,
+  .textarea,
   .select {
+    font-size: 16px;
     min-height: 44px;
   }
 
@@ -1249,5 +1343,9 @@ h3,
 
   .swatch-btn {
     min-height: 44px;
+  }
+
+  .star-picker {
+    flex-wrap: wrap;
   }
 }

@@ -10,7 +10,7 @@ import {
   Sliders,
 } from 'lucide-react';
 import { ACCENT_THEMES, generateInviteCode } from '../constants/defaultFields';
-import type { AccentTheme, Club, ClubField, FieldStage, FieldType } from '../types';
+import type { AccentTheme, Club, ClubField, FieldType } from '../types';
 
 interface ClubSettingsViewProps {
   club: Club;
@@ -53,9 +53,6 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
   const [description, setDescription] = useState(club.description || '');
   const [inviteCode, setInviteCode] = useState(club.inviteCode);
   const [spoilerLock, setSpoilerLock] = useState(club.spoilerLock);
-  const [midPeriodReminderEnabled, setMidPeriodReminderEnabled] = useState(
-    club.midPeriodReminderEnabled !== false
-  );
   const [deadlineDays, setDeadlineDays] = useState(String(club.deadlineReminderDaysBefore ?? 3));
   const [accentTheme, setAccentTheme] = useState<AccentTheme>(club.accentTheme || 'oxblood');
   const [savingClub, setSavingClub] = useState(false);
@@ -67,12 +64,13 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
   const [newLabel, setNewLabel] = useState('');
   const [newHelper, setNewHelper] = useState('');
   const [newType, setNewType] = useState<FieldType>('textarea');
-  const [newStage, setNewStage] = useState<FieldStage>('final_review');
   const [newRequired, setNewRequired] = useState(false);
   const [newOptions, setNewOptions] = useState('');
   const [addingField, setAddingField] = useState(false);
 
-  const sortedFields = [...fields].sort((a, b) => a.order - b.order);
+  const sortedFields = [...fields]
+    .filter((f) => f.stage !== 'mid_period' && f.key !== 'first_impressions')
+    .sort((a, b) => a.order - b.order);
 
   async function handleSaveClub(e: React.FormEvent) {
     e.preventDefault();
@@ -85,7 +83,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
         description: description.trim(),
         inviteCode: inviteCode.trim().toUpperCase(),
         spoilerLock,
-        midPeriodReminderEnabled,
+        midPeriodReminderEnabled: false,
         deadlineReminderDaysBefore: Math.max(1, Math.min(14, Number(deadlineDays) || 3)),
         accentTheme,
       });
@@ -140,9 +138,9 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
         label: newLabel.trim(),
         helperText: newHelper.trim(),
         type: newType,
-        stage: newStage,
+        stage: 'final_review',
         required: newRequired,
-        spoilerProtected: newStage === 'final_review',
+        spoilerProtected: true,
         ...(parsedOptions ? { options: parsedOptions } : {}),
         order: maxOrder + 1,
         archived: false,
@@ -207,8 +205,7 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
           </div>
           <p className="muted" style={{ margin: '0 0 18px', fontSize: '0.86rem' }}>
             Personalize o que os membros preenchem em cada livro. Você pode criar novos campos,
-            mudar a obrigatoriedade ou arquivar campos (como <em>Primeiras impressões</em>) sem
-            apagar o histórico dos livros anteriores.
+            mudar a obrigatoriedade ou arquivar campos sem apagar o histórico dos livros anteriores.
           </p>
 
           <div className="ledger-list" style={{ marginBottom: 22 }}>
@@ -221,9 +218,6 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                 <div style={{ minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                     <strong>{field.label}</strong>
-                    <span className="badge">
-                      {field.stage === 'mid_period' ? 'Meio do mês' : 'Avaliação final'}
-                    </span>
                     <span className="badge">{FIELD_TYPE_LABELS[field.type]}</span>
                     {field.required && <span className="badge badge-accent">Obrigatório</span>}
                     {field.archived && <span className="badge badge-warning">Arquivado</span>}
@@ -317,35 +311,18 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
               </div>
             </div>
 
-            <div className="form-grid-2">
-              <div className="field-group">
-                <label className="field-label" htmlFor="new-field-stage">
-                  Momento da leitura
-                </label>
-                <select
-                  id="new-field-stage"
-                  className="select"
-                  value={newStage}
-                  onChange={(e) => setNewStage(e.target.value as FieldStage)}
-                >
-                  <option value="final_review">Avaliação final</option>
-                  <option value="mid_period">Meio do mês (Primeiras impressões)</option>
-                </select>
-              </div>
-
-              <div className="field-group">
-                <label className="field-label" htmlFor="new-field-helper">
-                  Texto de orientação (opcional)
-                </label>
-                <input
-                  id="new-field-helper"
-                  className="input"
-                  placeholder="Breve dica exibida abaixo do título"
-                  value={newHelper}
-                  onChange={(e) => setNewHelper(e.target.value)}
-                  maxLength={180}
-                />
-              </div>
+            <div className="field-group">
+              <label className="field-label" htmlFor="new-field-helper">
+                Texto de orientação (opcional)
+              </label>
+              <input
+                id="new-field-helper"
+                className="input"
+                placeholder="Breve dica exibida abaixo do título"
+                value={newHelper}
+                onChange={(e) => setNewHelper(e.target.value)}
+                maxLength={180}
+              />
             </div>
 
             {newType === 'select' && (
@@ -476,29 +453,13 @@ export const ClubSettingsView: React.FC<ClubSettingsViewProps> = ({
                 />
               </label>
 
-              <label className="toggle-row" style={{ cursor: 'pointer' }}>
-                <span>
-                  <strong style={{ display: 'block', fontSize: '0.88rem' }}>
-                    Lembrete de metade do período
-                  </strong>
-                  <span className="muted" style={{ fontSize: '0.8rem' }}>
-                    Avisa na metade do ciclo quem ainda não cadastrou nada no app.
-                  </span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={midPeriodReminderEnabled}
-                  onChange={(e) => setMidPeriodReminderEnabled(e.target.checked)}
-                />
-              </label>
-
               <div className="toggle-row">
                 <span>
                   <strong style={{ display: 'block', fontSize: '0.88rem' }}>
-                    2.º lembrete: quantos dias antes da reunião?
+                    Lembrete por e-mail: quantos dias antes da reunião?
                   </strong>
                   <span className="muted" style={{ fontSize: '0.8rem' }}>
-                    Define quando disparar o lembrete da reta final.
+                    Define quando avisar quem ainda não enviou a avaliação do livro.
                   </span>
                 </span>
                 <input

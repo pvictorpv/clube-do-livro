@@ -62,17 +62,12 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   onCompleteCycle,
   onSaveEntry,
 }) => {
-  const activeFields = useMemo(
-    () => fields.filter((f) => !f.archived).sort((a, b) => a.order - b.order),
+  const reviewFields = useMemo(
+    () =>
+      fields
+        .filter((f) => !f.archived && f.stage !== 'mid_period' && f.key !== 'first_impressions')
+        .sort((a, b) => a.order - b.order),
     [fields]
-  );
-  const midFields = useMemo(
-    () => activeFields.filter((f) => f.stage === 'mid_period'),
-    [activeFields]
-  );
-  const finalFields = useMemo(
-    () => activeFields.filter((f) => f.stage === 'final_review'),
-    [activeFields]
   );
 
   const cycleEntries = useMemo(
@@ -85,9 +80,6 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     [cycleEntries, currentUserId]
   );
 
-  const [activeStage, setActiveStage] = useState<'mid_period' | 'final_review'>(
-    midFields.length > 0 && !myEntry?.hasFinalSubmission ? 'final_review' : 'final_review'
-  );
   const [formValues, setFormValues] = useState<Record<string, FieldValue>>({});
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; text: string } | null>(
@@ -96,7 +88,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
   useEffect(() => {
     const initial: Record<string, FieldValue> = {};
-    for (const f of activeFields) {
+    for (const f of reviewFields) {
       const existingVal = myEntry?.values?.[f.key];
       if (existingVal !== undefined) {
         initial[f.key] = existingVal;
@@ -111,13 +103,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       }
     }
     setFormValues(initial);
-  }, [cycle?.id, myEntry?.updatedAt, activeFields.length]);
-
-  useEffect(() => {
-    if (activeStage === 'mid_period' && midFields.length === 0) {
-      setActiveStage('final_review');
-    }
-  }, [activeStage, midFields.length]);
+  }, [cycle?.id, myEntry?.updatedAt, reviewFields.length]);
 
   if (!cycle) {
     return (
@@ -128,8 +114,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
         <span className="eyebrow">Prateleira Pronta</span>
         <h2 style={{ fontSize: '1.65rem', marginBottom: 8 }}>Nenhum livro ativo neste mês ainda</h2>
         <p className="muted" style={{ maxWidth: '48ch', margin: '0 auto 22px' }}>
-          Defina o primeiro livro da leitura mensal e agende o dia da reunião para liberar o caderno
-          de avaliações da família.
+          Escolha o primeiro livro da leitura mensal e informe o dia provável da reunião para
+          liberar o caderno de avaliações da família.
         </p>
         <button
           type="button"
@@ -145,7 +131,6 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
   }
 
   const finalContributors = cycleEntries.filter((e) => e.hasFinalSubmission);
-  const midContributors = cycleEntries.filter((e) => e.hasMidPeriodSubmission);
   const averageRating =
     finalContributors.length > 0
       ? (
@@ -156,8 +141,6 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
   const isUnlocked =
     !club.spoilerLock || cycle.status === 'completed' || Boolean(myEntry?.hasFinalSubmission);
-
-  const stageFields = activeStage === 'mid_period' ? midFields : finalFields;
 
   function setFieldValue(key: string, val: FieldValue) {
     setFormValues((prev) => ({ ...prev, [key]: val }));
@@ -181,13 +164,13 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
     setFieldValue(key, next.length > 0 ? next : [{ text: '', page: '' }]);
   }
 
-  async function handleSubmitStage(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
 
     const payloadValues: Record<string, FieldValue> = {};
 
-    for (const field of stageFields) {
+    for (const field of reviewFields) {
       const val = formValues[field.key];
       if (field.type === 'rating') {
         const num = Number(val || 0);
@@ -220,31 +203,12 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       }
     }
 
-    if (activeStage === 'mid_period') {
-      const hasAnyValue = Object.values(payloadValues).some((v) =>
-        typeof v === 'string'
-          ? v.length > 0
-          : typeof v === 'number'
-            ? v > 0
-            : Array.isArray(v)
-              ? v.length > 0
-              : Boolean(v)
-      );
-      if (!hasAnyValue) {
-        setFeedback({ type: 'error', text: 'Escreva ao menos uma impressão antes de registrar.' });
-        return;
-      }
-    }
-
     setSaving(true);
     try {
-      await onSaveEntry({ values: payloadValues, stage: activeStage });
+      await onSaveEntry({ values: payloadValues, stage: 'final_review' });
       setFeedback({
         type: 'success',
-        text:
-          activeStage === 'final_review'
-            ? 'Avaliação registrada! O caderno do mês foi desbloqueado abaixo.'
-            : 'Primeiras impressões salvas com sucesso.',
+        text: 'Avaliação registrada! O caderno do mês foi desbloqueado abaixo.',
       });
     } catch (err) {
       setFeedback({
@@ -347,7 +311,6 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                 </span>
                 <span className="meeting-sub">
                   Início da leitura: {formatDateBr(cycle.startDate)}
-                  {cycle.midPeriodDate && ` • Lembrete de meio de ciclo: ${formatDateBr(cycle.midPeriodDate)}`}
                 </span>
               </div>
 
@@ -378,53 +341,9 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
       <div className="cycle-sections">
         {/* Member Submission Form */}
         <section className="card">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-              marginBottom: 18,
-            }}
-          >
-            <div>
-              <span className="eyebrow">Sua Ficha de Leitura</span>
-              <h2 style={{ fontSize: '1.45rem' }}>
-                {activeStage === 'mid_period' ? 'Primeiras impressões' : 'Avaliação do livro'}
-              </h2>
-            </div>
-
-            {midFields.length > 0 && (
-              <div className="stage-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeStage === 'mid_period'}
-                  className={`stage-tab ${activeStage === 'mid_period' ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveStage('mid_period');
-                    setFeedback(null);
-                  }}
-                >
-                  <span>Meio do mês</span>
-                  {myEntry?.hasMidPeriodSubmission && <CheckCircle2 size={13} color="var(--success)" />}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeStage === 'final_review'}
-                  className={`stage-tab ${activeStage === 'final_review' ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveStage('final_review');
-                    setFeedback(null);
-                  }}
-                >
-                  <span>Avaliação final</span>
-                  {myEntry?.hasFinalSubmission && <CheckCircle2 size={13} color="var(--success)" />}
-                </button>
-              </div>
-            )}
+          <div style={{ marginBottom: 18 }}>
+            <span className="eyebrow">Sua Ficha de Leitura</span>
+            <h2 style={{ fontSize: '1.45rem' }}>Avaliação do livro</h2>
           </div>
 
           {feedback && (
@@ -436,8 +355,8 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
             </div>
           )}
 
-          <form className="form-stack" onSubmit={handleSubmitStage}>
-            {stageFields.map((field) => {
+          <form className="form-stack" onSubmit={handleSubmit}>
+            {reviewFields.map((field) => {
               const val = formValues[field.key];
               return (
                 <div className="field-group" key={field.id}>
@@ -579,60 +498,13 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               >
                 {saving
                   ? 'Salvando...'
-                  : activeStage === 'mid_period'
-                    ? myEntry?.hasMidPeriodSubmission
-                      ? 'Atualizar primeiras impressões'
-                      : 'Salvar primeiras impressões'
-                    : myEntry?.hasFinalSubmission
-                      ? 'Atualizar minha avaliação'
-                      : 'Publicar avaliação e abrir caderno'}
+                  : myEntry?.hasFinalSubmission
+                    ? 'Atualizar minha avaliação'
+                    : 'Publicar avaliação e abrir caderno'}
               </button>
             </div>
           </form>
         </section>
-
-        {/* Mid-period impressions feed (non-spoiler) */}
-        {midFields.length > 0 && midContributors.length > 0 && (
-          <section>
-            <div style={{ marginBottom: 14 }}>
-              <span className="eyebrow">Meio do Caminho</span>
-              <h2 style={{ fontSize: '1.35rem' }}>Primeiras impressões do grupo</h2>
-            </div>
-            <div className="reviews-grid">
-              {midContributors.map((entry) => (
-                <article className="review-card" key={`mid-${entry.id}`}>
-                  <div className="review-header">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span className="avatar">{entry.memberName.slice(0, 1).toUpperCase()}</span>
-                      <div>
-                        <strong style={{ display: 'block', fontSize: '0.93rem' }}>
-                          {entry.memberName}
-                        </strong>
-                        <span className="muted" style={{ fontSize: '0.78rem' }}>
-                          Primeiras impressões
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  {midFields.map((f) => {
-                    const v = entry.values?.[f.key];
-                    if (!v) return null;
-                    return (
-                      <div key={f.id} style={{ marginTop: 6 }}>
-                        {midFields.length > 1 && (
-                          <span className="eyebrow" style={{ marginBottom: 2 }}>
-                            {f.label}
-                          </span>
-                        )}
-                        <p style={{ margin: 0, color: 'var(--ink-secondary)' }}>{String(v)}</p>
-                      </div>
-                    );
-                  })}
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
 
         {/* Family Final Reviews (Anti-Spoiler Sealed or Unlocked) */}
         <section>
@@ -642,6 +514,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               alignItems: 'center',
               justifyContent: 'space-between',
               gap: 12,
+              flexWrap: 'wrap',
               marginBottom: 14,
             }}
           >
@@ -666,7 +539,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
               <p className="muted" style={{ maxWidth: '52ch', margin: 0, fontSize: '0.9rem' }}>
                 {finalContributors.length > 0
                   ? `${formatNameListPt(finalContributors.map((e) => e.memberName))} ${finalContributors.length === 1 ? 'já contribuiu' : 'já contribuíram'} com nota e avaliação.`
-                  : 'Ainda ninguém enviou a avaliação final deste mês — seja o primeiro a abrir o caderno!'}
+                  : 'Ainda ninguém enviou a avaliação deste mês — seja o primeiro a abrir o caderno!'}
               </p>
               {finalContributors.length > 0 && (
                 <div className="contributor-pills">
@@ -681,7 +554,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
           ) : finalContributors.length === 0 ? (
             <div className="card-subtle" style={{ textAlign: 'center', padding: '26px 20px' }}>
               <p className="muted" style={{ margin: 0 }}>
-                Nenhuma avaliação final registrada ainda para este livro.
+                Nenhuma avaliação registrada ainda para este livro.
               </p>
             </div>
           ) : (
@@ -698,7 +571,7 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
                         <span className="muted" style={{ fontSize: '0.78rem' }}>
                           {entry.finalSubmittedAt
                             ? `Avaliado em ${formatDateBr(entry.finalSubmittedAt.slice(0, 10))}`
-                            : 'Avaliação final'}
+                            : 'Avaliação'}
                         </span>
                       </div>
                     </div>
@@ -717,7 +590,12 @@ export const CurrentBookView: React.FC<CurrentBookViewProps> = ({
 
                   <div className="form-stack" style={{ gap: 14 }}>
                     {fields
-                      .filter((f) => f.stage === 'final_review' && f.type !== 'rating')
+                      .filter(
+                        (f) =>
+                          f.stage !== 'mid_period' &&
+                          f.key !== 'first_impressions' &&
+                          f.type !== 'rating'
+                      )
                       .map((f) => {
                         const rawVal = entry.values?.[f.key];
                         if (

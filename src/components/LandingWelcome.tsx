@@ -305,7 +305,7 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
                 maxLength={160}
               />
               <p className="field-helper">
-                Usado apenas nos 2 lembretes do ciclo (meio do mês e reta final).
+                Usado para avisar perto do dia da reunião caso ainda falte sua avaliação.
               </p>
             </div>
 
@@ -332,7 +332,8 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
           <div className="pillar-card">
             <h3>Rodízio sem atrito</h3>
             <p>
-              Fila mensal ordenada com troca fácil e busca automática de capa, autor e sinopse.
+              Fila mensal ordenada com troca fácil e preenchimento automático de capa, autor e
+              sinopse em português.
             </p>
           </div>
           <div className="pillar-card">
@@ -345,8 +346,8 @@ export const LandingWelcome: React.FC<LandingWelcomeProps> = ({
           <div className="pillar-card">
             <h3>Campos sob medida</h3>
             <p>
-              Cada clube define seus próprios campos (como Primeiras Impressões) e gerencia
-              lembretes por e-mail.
+              Cada clube personaliza seus próprios campos e envia lembretes gentis por e-mail perto
+              da reunião.
             </p>
           </div>
         </div>

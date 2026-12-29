@@ -223,7 +223,7 @@ export async function createClub(input: {
     rotationOrder: [input.creatorUid],
     currentRotationIndex: 0,
     spoilerLock: true,
-    midPeriodReminderEnabled: true,
+    midPeriodReminderEnabled: false,
     deadlineReminderDaysBefore: 3,
     accentTheme: input.accentTheme,
     createdAt: now,
