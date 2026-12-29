@@ -88,10 +88,10 @@ export const Header: React.FC<HeaderProps> = ({
               className="btn btn-secondary btn-sm topbar-install-btn"
               onClick={onInstallClick}
               title="Instalar app na tela inicial"
-              aria-label="Instalar Livro Sem Filtro na tela inicial"
+              aria-label="Instalar aplicativo Livro Sem Filtro na tela inicial"
             >
               <Download size={14} />
-              <span className="hide-xs">Instalar</span>
+              <span>App</span>
             </button>
           )}
 

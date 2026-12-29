@@ -1558,12 +1558,12 @@ select:focus-visible {
   }
 
   .topbar-install-btn {
-    padding: 0;
-    width: 38px;
-    min-width: 38px;
+    padding: 0 11px;
     height: 38px;
     min-height: 38px;
-    justify-content: center;
+    gap: 5px;
+    font-size: 0.82rem;
+    white-space: nowrap;
   }
 }
 
